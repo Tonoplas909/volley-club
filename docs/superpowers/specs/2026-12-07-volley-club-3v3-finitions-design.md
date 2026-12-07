@@ -1,7 +1,7 @@
 # Volley Club — Design « 3 contre 3 et finitions »
 
 - **Date :** 2026-12-07
-- **Statut :** relu par un agent constructeur, en attente de validation
+- **Statut :** validée par l'utilisateur le 2026-12-07
 - **Base :** les specs V1, V1.1, Plongeon, Caméra 3e personne et Attaque v2 (`docs/superpowers/specs/`). Ce qui n'est pas modifié ici reste valable.
 
 ## 1. Vision
