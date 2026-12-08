@@ -18,6 +18,8 @@ import type {
 
 const R = TUNING.ball.radius;
 const DS = TUNING.ai.defenseSlots;
+/** Ce test simule beaucoup d'attaques : il est lent, surtout quand toute la suite tourne en parallèle. */
+const SLOW_TEST_TIMEOUT_MS = 60_000;
 
 const CONFIG: MatchConfig = {
   format: 'standard',
@@ -535,7 +537,7 @@ describe('cerveau', () => {
       expect(normal).toBeLessThanOrEqual(0.7);
       expect(hard).toBeGreaterThan(normal);
       expect(normal).toBeGreaterThan(easy);
-    });
+    }, SLOW_TEST_TIMEOUT_MS);
   });
 
   it('intégration : 4 cerveaux normal, 3000 steps sans exception, au moins une touche hors service', () => {
