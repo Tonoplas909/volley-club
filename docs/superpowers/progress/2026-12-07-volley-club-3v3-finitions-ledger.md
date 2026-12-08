@@ -81,4 +81,19 @@ Task 5: minor (deferred): « Jouer » enregistre le volume arrondi au pas du cur
 Task 5: minor (deferred): setPaused(false) relance ctx.resume() à chaque frame tant que le contexte n'est pas running (main.ts:228)
 Task 5: complete (commits 046d4f4..f637cf8, review clean)
 Task 6: implemented 981e834 (770 tests, build sans avertissement) — review dispatched (sonnet)
-PAUSE (limite d'usage) : reprise = lire task-6-review.md (relecture sonnet lancée sur 981e834), clore la tâche 6, puis revue finale opus (merge-base 1d70642..HEAD) avec la vague de correction (AZERTY M, repeat/preventDefault, contre du 2e contreur).
+Task 6: review ❌ — 1 Important : documentation-technique.md:48 suggestion 6 liste encore le bouton « Reprendre » (existe déjà, spec § 6.3)
+Task 6: minor (deferred) — À CORRIGER EN REVUE FINALE : package-lock.json a perdu 10 champs `libc` (normalisation npm de Node 26) → 2 binaires musl inutiles en CI ; régénérer avec npm 10.9 pour ne garder que le bloc `engines`
+Task 6: minor (deferred) — À CORRIGER EN REVUE FINALE : CLAUDE.md dernière ligne du nouveau tableau a 4 cellules pour 3 colonnes
+Task 6: minor (deferred): documentation-technique suggestion 2 (« 2 contre 2 jeu en équipe avec passes humaines ») retirée hors spec ; suggestion 4 « couverture de la carte du geste » sans source
+Task 6: minor (deferred): tester-et-heberger.md ne liste pas sons, 3v3, touche M dans « à vérifier à la main » ; « environ 25 s » non mesuré
+Task 6: minor (deferred): ci.yml sans `permissions: contents: read`
+Task 6: ⚠️ nombre de tests 770 — à confirmer par la sortie de npm test en revue finale
+Task 6: fix round 1/5 (1 addressed, 0 open — suggestion « Reprendre » retirée ; commits b57ce9f..b030102)
+Task 6: complete (commits f637cf8..b030102, review clean)
+Final review: dispatched (opus, 1d70642..HEAD)
+Final review: prêt après corrections — 770/770, typecheck propre, build sans avertissement, golden intact. 2 Important (M AZERTY, repeat avant preventDefault) + mineures à corriger (2e contreur blockMissed, play() sur contexte non running, CLAUDE.md, lockfile libc, 3 phrases de documentation-technique, test isMuteKey). Autres mineures : keep.
+Final review: fix wave dispatched (sonnet, base b030102)
+Final review: fix wave a941e92 (778 tests, build sans avertissement) — scoped re-review dispatched (sonnet)
+Final review: fix wave re-review — 7/7 addressed, aucune casse (commits b030102..a941e92)
+Final review: minor (deferred, keep): un contreur dont le resolveTick tombe au tick même de l'interception du coéquipier reçoit encore blockMissed (cas d'un tick)
+Final review: complete — branche prête au merge (778 tests, typecheck, build sans avertissement, golden intact)
