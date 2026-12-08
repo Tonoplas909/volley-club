@@ -1,15 +1,27 @@
 import type { Difficulty, MatchConfig, MatchFormat } from '../sim/types';
-import { DIFFICULTY_LABELS, FORMAT_LABELS } from './texts';
+import type { Settings } from './settings';
+import {
+  DIFFICULTY_LABELS, FORMAT_LABELS, MUTED_LABEL, TEAMS_LABEL, TEAM_SIZE_LABELS, teammateLevelLabel, VOLUME_LABEL,
+} from './texts';
 
 export interface Menu {
   show(): void;
   hide(): void;
+  /** Affiche ou masque la mention « Coupé » à côté du curseur de volume (touche M, qui vit hors du menu). */
+  setMuted(muted: boolean): void;
   dispose(): void;
 }
 
+export type MenuHandlers = {
+  /** Clic sur « Jouer » : la configuration du match et les réglages choisis (à enregistrer). */
+  onPlay(config: MatchConfig, settings: Settings): void;
+  /** Le curseur de volume a bougé : volume de 0 à 1 et état de coupure courant. */
+  onAudio(volume: number, muted: boolean): void;
+};
+
 const DIFFICULTIES: readonly Difficulty[] = ['easy', 'normal', 'hard'];
 const FORMATS: readonly MatchFormat[] = ['standard', 'quick'];
-const PLAYERS_PER_TEAM = 2;
+const TEAM_SIZES: readonly (2 | 3)[] = [2, 3];
 const HUMAN_PLAYER_ID = 0;
 
 const CONTROLS: readonly (readonly [string, string])[] = [
@@ -21,6 +33,7 @@ const CONTROLS: readonly (readonly [string, string])[] = [
   ['Visée', 'attaque : la vue (viseur) · autres gestes : direction tenue'],
   ['Caméra', 'souris · stick droit · A / E'],
   ['Pause', 'Échap · Start'],
+  ['Son (couper / rétablir)', 'M'],
   ['Debug et ralenti', 'F1'],
 ];
 
@@ -35,10 +48,12 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function field(label: string, control: HTMLElement): HTMLLabelElement {
+/** Un champ du menu : son libellé (modifiable) au-dessus du contrôle. */
+function field(label: string, control: HTMLElement): { wrap: HTMLLabelElement; label: HTMLSpanElement } {
   const wrap = el('label', 'field');
-  wrap.append(el('span', 'field-label', label), control);
-  return wrap;
+  const labelEl = el('span', 'field-label', label);
+  wrap.append(labelEl, control);
+  return { wrap, label: labelEl };
 }
 
 function difficultySelect(initial: Difficulty): HTMLSelectElement {
@@ -52,9 +67,18 @@ function difficultySelect(initial: Difficulty): HTMLSelectElement {
   return select;
 }
 
-/** Menu de démarrage (HTML dans `#ui`). `onPlay` reçoit la configuration du match choisie et les options (aimantation). */
-export function createMenu(root: HTMLElement, onPlay: (config: MatchConfig, options: { magnet: boolean }) => void): Menu {
+/** Volume affiché : pourcentage entier, comme le curseur (0 à 100). */
+function percentText(volume: number): string {
+  return `${Math.round(volume * 100)} %`;
+}
+
+/**
+ * Menu de démarrage (HTML dans `#ui`), pré-rempli avec les réglages `initial`. `onPlay` reçoit la configuration du
+ * match choisie et les réglages (à enregistrer) ; `onAudio` est appelé à chaque mouvement du curseur de volume.
+ */
+export function createMenu(root: HTMLElement, initial: Settings, handlers: MenuHandlers): Menu {
   const panel = el('div', 'panel menu');
+  let muted = initial.muted;
 
   const formatSelect = el('select');
   for (const f of FORMATS) {
@@ -62,20 +86,44 @@ export function createMenu(root: HTMLElement, onPlay: (config: MatchConfig, opti
     option.value = f;
     formatSelect.append(option);
   }
-  const teammateSelect = difficultySelect('normal');
-  const opponentsSelect = difficultySelect('normal');
+  formatSelect.value = initial.format;
+
+  const teamsSelect = el('select');
+  for (const n of TEAM_SIZES) {
+    const option = el('option', undefined, TEAM_SIZE_LABELS[n]);
+    option.value = String(n);
+    teamsSelect.append(option);
+  }
+  teamsSelect.value = String(initial.playersPerTeam);
+  const teamSize = (): 2 | 3 => (teamsSelect.value === '3' ? 3 : 2);
+
+  const teammateSelect = difficultySelect(initial.teammate);
+  const opponentsSelect = difficultySelect(initial.opponents);
 
   const assist = el('input');
   assist.type = 'checkbox';
-  assist.checked = false;
+  assist.checked = initial.assistZone;
   const assistField = el('label', 'field check');
   assistField.append(assist, el('span', undefined, 'Zone de placement conseillée'));
 
   const magnet = el('input');
   magnet.type = 'checkbox';
-  magnet.checked = true;
+  magnet.checked = initial.magnet;
   const magnetField = el('label', 'field check');
   magnetField.append(magnet, el('span', undefined, 'Aimantation'));
+
+  const slider = el('input');
+  slider.type = 'range';
+  slider.min = '0';
+  slider.max = '100';
+  slider.step = '1';
+  slider.value = String(Math.round(initial.volume * 100));
+  const volumeValue = el('span', 'volume-value', percentText(initial.volume));
+  const mutedTag = el('span', 'volume-muted', MUTED_LABEL);
+  mutedTag.hidden = !muted;
+  const volumeRow = el('div', 'volume-row');
+  volumeRow.append(slider, volumeValue, mutedTag);
+  const volumeField = field(VOLUME_LABEL, volumeRow);
 
   const play = el('button', 'primary', 'Jouer');
   play.type = 'button';
@@ -86,30 +134,57 @@ export function createMenu(root: HTMLElement, onPlay: (config: MatchConfig, opti
   for (const [name, keys] of CONTROLS) list.append(el('dt', undefined, name), el('dd', undefined, keys));
   controls.append(list);
 
+  const teamsField = field(TEAMS_LABEL, teamsSelect);
+  const teammateField = field(teammateLevelLabel(teamSize()), teammateSelect);
+  const opponentsField = field('Niveau des adversaires', opponentsSelect);
+
   panel.append(
     el('h1', undefined, 'Volley Club'),
-    field('Format', formatSelect),
-    field('Niveau du coéquipier', teammateSelect),
-    field('Niveau des adversaires', opponentsSelect),
+    field('Format', formatSelect).wrap,
+    teamsField.wrap,
+    teammateField.wrap,
+    opponentsField.wrap,
     assistField,
     magnetField,
+    volumeField.wrap,
     play,
     controls,
   );
   root.append(panel);
 
+  /** Le libellé du niveau des coéquipiers suit la taille de l'équipe (un coéquipier en 2v2, deux en 3v3). */
+  const onTeamsChange = (): void => {
+    teammateField.label.textContent = teammateLevelLabel(teamSize());
+  };
+  teamsSelect.addEventListener('change', onTeamsChange);
+
+  const volume = (): number => Number(slider.value) / 100;
+  const onVolumeInput = (): void => {
+    volumeValue.textContent = percentText(volume());
+    handlers.onAudio(volume(), muted);
+  };
+  slider.addEventListener('input', onVolumeInput);
+
   const onClick = (): void => {
-    onPlay({
+    const playersPerTeam = teamSize();
+    const settings: Settings = {
       format: formatSelect.value === 'quick' ? 'quick' : 'standard',
-      playersPerTeam: PLAYERS_PER_TEAM,
-      humanPlayerId: HUMAN_PLAYER_ID,
-      difficulty: {
-        teammate: toDifficulty(teammateSelect.value),
-        opponents: toDifficulty(opponentsSelect.value),
-      },
+      playersPerTeam,
+      teammate: toDifficulty(teammateSelect.value),
+      opponents: toDifficulty(opponentsSelect.value),
       assistZone: assist.checked,
+      magnet: magnet.checked,
+      volume: volume(),
+      muted,
+    };
+    handlers.onPlay({
+      format: settings.format,
+      playersPerTeam,
+      humanPlayerId: HUMAN_PLAYER_ID,
+      difficulty: { teammate: settings.teammate, opponents: settings.opponents },
+      assistZone: settings.assistZone,
       seed: Date.now() >>> 0,
-    }, { magnet: magnet.checked });
+    }, settings);
   };
   play.addEventListener('click', onClick);
 
@@ -120,8 +195,14 @@ export function createMenu(root: HTMLElement, onPlay: (config: MatchConfig, opti
     hide(): void {
       panel.hidden = true;
     },
+    setMuted(value: boolean): void {
+      muted = value;
+      mutedTag.hidden = !value;
+    },
     dispose(): void {
       play.removeEventListener('click', onClick);
+      teamsSelect.removeEventListener('change', onTeamsChange);
+      slider.removeEventListener('input', onVolumeInput);
       panel.remove();
     },
   };

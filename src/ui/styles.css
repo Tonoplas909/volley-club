@@ -89,6 +89,12 @@ select {
 }
 select option { color: #111; }
 
+/* Curseur de volume : curseur, pourcentage et mention « Coupé » (touche M) sur une ligne */
+.volume-row { display: flex; align-items: center; gap: 10px; }
+.volume-row input[type='range'] { flex: 1; min-width: 0; height: 24px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.volume-value { min-width: 3.4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.volume-muted { padding: 1px 10px; font-size: 13px; font-weight: 700; color: #1b2540; text-shadow: none; background: var(--tier-miss); border-radius: 999px; }
+
 button {
   pointer-events: auto;
   font: inherit;

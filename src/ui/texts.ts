@@ -124,3 +124,18 @@ export const FORMAT_LABELS: Record<MatchFormat, string> = {
   standard: 'Match standard (2 sets gagnants)',
   quick: 'Match rapide (1 set de 15)',
 };
+
+export const TEAM_SIZE_LABELS: Record<2 | 3, string> = {
+  2: '2 contre 2',
+  3: '3 contre 3',
+};
+
+/** Libellé du niveau des coéquipiers du menu : un coéquipier en 2 contre 2, deux en 3 contre 3. */
+export function teammateLevelLabel(playersPerTeam: number): string {
+  return playersPerTeam >= 3 ? 'Niveau des coéquipiers' : 'Niveau du coéquipier';
+}
+
+/** Menu : libellés du choix des équipes, du curseur de volume et de la mention de coupure (touche M). */
+export const VOLUME_LABEL = 'Volume';
+export const MUTED_LABEL = 'Coupé';
+export const TEAMS_LABEL = 'Équipes';

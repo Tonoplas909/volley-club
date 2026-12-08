@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PointReason, PressBreakdown } from '../../src/sim/types';
 import {
   deviceKeyLabel, diveHintText, gestureLabel, hintText, matchEndText, missReasonText, pointReasonText,
-  pressCauseText, setEndText, tierBanner, tierText,
+  pressCauseText, setEndText, TEAM_SIZE_LABELS, teammateLevelLabel, tierBanner, tierText,
 } from '../../src/ui/texts';
 
 describe('pointReasonText', () => {
@@ -159,5 +159,17 @@ describe('diveHintText', () => {
   it('donne la touche selon le périphérique', () => {
     expect(diveHintText('keyboard')).toBe('PLONGEON — Maj');
     expect(diveHintText('gamepad')).toBe('PLONGEON — B');
+  });
+});
+
+describe('TEAM_SIZE_LABELS / teammateLevelLabel (menu, spec § 3.6)', () => {
+  it('nomme les deux tailles d’équipe', () => {
+    expect(TEAM_SIZE_LABELS[2]).toBe('2 contre 2');
+    expect(TEAM_SIZE_LABELS[3]).toBe('3 contre 3');
+  });
+
+  it('le libellé du niveau des coéquipiers suit la taille de l’équipe', () => {
+    expect(teammateLevelLabel(2)).toBe('Niveau du coéquipier');
+    expect(teammateLevelLabel(3)).toBe('Niveau des coéquipiers');
   });
 });
