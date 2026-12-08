@@ -45,4 +45,4 @@ La simulation est pure et déterministe ; le rendu, l'interface, les effets d'im
 3. Multijoueur local (2 manettes) : la simulation est déjà paramétrée par `playersPerTeam` et ids.
 4. Qualité : tests DOM du HUD/menu, e2e Playwright, couverture de la carte du geste sur tous les gestes.
 5. Déploiement : hébergement statique (voir `docs/tester-et-heberger.md`), PWA.
-6. Accessibilité : `aria-live`, bouton « Reprendre », options daltonisme.
+6. Accessibilité : `aria-live`, options daltonisme.
