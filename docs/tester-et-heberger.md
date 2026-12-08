@@ -99,40 +99,9 @@ La correction est **déjà en place** dans `vite.config.ts` : `base: './'`. Elle
 
 1. Vérifier que `vite.config.ts` contient `base: './'` (c'est déjà le cas dans ce dépôt).
 
-2. Créer `.github/workflows/pages.yml` :
+2. Le workflow est déjà dans le dépôt : `.github/workflows/pages.yml`. Il se lance à chaque push sur `main`, et peut aussi être lancé à la main depuis l'onglet **Actions** (« Run workflow »).
 
-   ```yaml
-   name: Déployer sur GitHub Pages
-   on:
-     push:
-       branches: [main]
-   permissions:
-     contents: read
-     pages: write
-     id-token: write
-   jobs:
-     deploy:
-       runs-on: ubuntu-latest
-       environment:
-         name: github-pages
-         url: ${{ steps.deployment.outputs.page_url }}
-       steps:
-         - uses: actions/checkout@v4
-         - uses: actions/setup-node@v4
-           with:
-             node-version: 22
-             cache: npm
-         - run: npm ci
-         - run: npm test
-         - run: npm run build
-         - uses: actions/upload-pages-artifact@v3
-           with:
-             path: dist
-         - id: deployment
-           uses: actions/deploy-pages@v4
-   ```
-
-3. Sur GitHub, ouvrir **Settings → Pages → Build and deployment → Source** et choisir **GitHub Actions**.
+3. Sur GitHub, **Settings → Pages → Build and deployment → Source** est déjà réglé sur **GitHub Actions**. Pour un autre dépôt, il faut le régler à la main et copier ce fichier.
 4. Pousser sur `main`. Le jeu est en ligne quelques minutes plus tard à `https://tonoplas909.github.io/volley-club/`.
 
 Le workflow lance aussi les tests : un push qui casse le jeu n'est pas déployé. La CI du dépôt (`.github/workflows/ci.yml`) fait la même chose à chaque push et pull request, avec le typecheck en plus.

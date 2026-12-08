@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/Tonoplas909/volley-club/actions/workflows/ci.yml/badge.svg)](https://github.com/Tonoplas909/volley-club/actions/workflows/ci.yml)
 
+Jouer en ligne : https://tonoplas909.github.io/volley-club/ (mis à jour à chaque push sur `main`)
+
 Jeu de volley-ball 3D dans le navigateur. Tu contrôles un personnage en 2 contre 2 ou en 3 contre 3 et tu dois te placer au bon endroit, puis réceptionner, passer et attaquer au bon moment.
 
 **Statut :** V1 jouable (match complet contre l'IA, 3 niveaux de difficulté), mode 3 contre 3, sons synthétisés (touche M pour couper le son), réglages enregistrés d'une visite à l'autre.
