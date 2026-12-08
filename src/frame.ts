@@ -1,8 +1,9 @@
 /**
  * Logique d'une frame de match (spec V1.1 § 2, § 3, § 5, § 6.2, § 8), sans DOM ni three :
  * pause, debug, impact (gel, ralenti, vibration), aimantation, verrou d'appui, steps de simulation,
- * explication du dernier appui de l'humain. Attaque v2 (§ 4.2, § 5.1) : charge du saut d'attaque,
- * point visé par la vue, feinte et frappe au sol. `main.ts` ne fait que l'afficher.
+ * carte du dernier geste de l'humain (construite à partir de l'événement `press` de la simulation).
+ * Attaque v2 (§ 4.2, § 5.1) : charge du saut d'attaque, point visé par la vue, feinte et frappe au sol.
+ * `main.ts` ne fait que l'afficher.
  */
 import { aimPointFromView, initialView, screenToWorld, updateView, type CameraView } from './camera/view';
 import { createFx, type Fx, type FxFrame } from './fx/fx';
@@ -15,14 +16,14 @@ import { createBrain, type Brain } from './sim/ai/brain';
 import { sideOf } from './sim/court';
 import { jumpHeightFor } from './sim/player';
 import { createInitialState, NEUTRAL_COMMAND, step } from './sim/simulation';
-import { attackContactHeight, attackFlightTime, gestureFor, netClearingDepth } from './sim/touch';
+import { attackContactHeight, attackFlightTime, netClearingDepth } from './sim/touch';
 import { TUNING } from './sim/tuning';
-import type { Command, GameEvent, GameState, MatchConfig, PlayerState, TeamId, Vec2 } from './sim/types';
+import type {
+  Command, GameEvent, GameState, MatchConfig, PlayerState, PressBreakdown, TeamId, Vec2,
+} from './sim/types';
 import { applyMagnetism } from './ui/assist';
 import type { HudView } from './ui/hud';
-import {
-  diveHint, diveReadiness, expectedGesture, explainPress, humansBallGesture, timingRing, type PressExplanation,
-} from './ui/overlay';
+import { diveHint, diveReadiness, expectedGesture, humansBallGesture, timingRing } from './ui/overlay';
 import type { LastPressView } from './ui/pressCard';
 
 /** Facteur de ralenti du mode debug (spec V1 § 3.3), multiplié par celui de l'impact. */
@@ -66,15 +67,25 @@ export type Session = {
   chargeLatch: number | null;
   /** Événements accumulés depuis la frame précédente (vidés à chaque frame). */
   events: GameEvent[];
-  /** Explication du dernier appui de l'humain qui a produit un geste, en attente de son touch ou whiff. */
-  pendingExplanation: PressExplanation | null;
+  /**
+   * Dernier événement `press` de l'humain (émis par la simulation au tick de l'appui), en attente du `touch`
+   * ou du `whiff` de son geste. Remplacé par le `press` suivant, oublié au changement de phase et après le
+   * résultat qui l'a consommé (spec 3v3 et finitions § 5.2).
+   */
+  pendingPress: Extract<GameEvent, { type: 'press' }> | null;
   lastPress: LastPressView | null;
   /** Qualité de la dernière touche de l'humain (0 pour un raté), pour l'affichage debug. */
   lastQuality: number;
+  /**
+   * Horloge de la carte du geste (Ruling 7), en secondes : n'avance que hors pause, de min(frameDt,
+   * MAX_FRAME_DT). `LastPressView.at` et `HudView.now` sont exprimés dedans, donc la carte ne s'efface
+   * pas pendant la pause.
+   */
+  gameTime: number;
 };
 
-/** Explication neutre d'un plongeon : explainPress (placement, timing) ne s'applique pas à la réception d'urgence. */
-const DIVE_EXPLANATION: PressExplanation = { placement: null, timing: null, distance: 0, deltaTicks: 0 };
+/** Détail neutre d'un plongeon : la réception d'urgence n'a pas d'appui Action à expliquer (pas de `press`). */
+export const DIVE_BREAKDOWN: PressBreakdown = { placement: null, timing: null, distance: null, deltaTicks: null };
 
 export type FrameOutput = { overlay: Overlay; hud: HudView };
 
@@ -90,7 +101,7 @@ export function newSession(config: MatchConfig, options: MatchOptions): Session 
     config, options, brains, fx: createFx({ reducedMotion: options.reducedMotion, humanId: config.humanPlayerId }),
     prev: state, curr: state, acc: 0, paused: false, pauseGuard: 0, debug: false, view: initialView(human?.team ?? 0), actionLatch: false, diveLatch: false, events: [],
     tipLatch: false, groundHitLatch: false, charge: null, chargeLatch: null,
-    pendingExplanation: null, lastPress: null, lastQuality: 0,
+    pendingPress: null, lastPress: null, lastQuality: 0, gameTime: 0,
   };
 }
 
@@ -223,8 +234,8 @@ function worldCommand(cmd: Command, yaw: number): Command {
   return { ...cmd, move: screenToWorld(cmd.move, yaw), aim: screenToWorld(cmd.aim, yaw) };
 }
 
-/** Joue un step : conversion écran → terrain, aimantation, verrou d'appui, explication de l'appui, impact et dernier appui. */
-function playStep(s: Session, frameInput: InputFrame, now: number): void {
+/** Joue un step : conversion écran → terrain, aimantation, verrou d'appui, impact et carte du dernier appui. */
+function playStep(s: Session, frameInput: InputFrame): void {
   const humanId = s.config.humanPlayerId;
   const before = s.curr;
   // La caméra du moment où le step est joué, pas celle de l'appui (spec § 8 point 4).
@@ -247,45 +258,44 @@ function playStep(s: Session, frameInput: InputFrame, now: number): void {
   s.groundHitLatch = false;
   s.chargeLatch = null;
 
-  if (humanId !== null && (human.actionPressed || human.tipPressed || human.groundHitPressed)) {
-    // La simulation évalue l'appui au tick suivant, avec la priorité du Ruling 6 : Action, puis feinte,
-    // puis frappe au sol (seulement si l'attaque est possible). Un appui sans geste ne change rien.
-    const gesture = gestureFor(before, humanId, human);
-    const pressTick = before.tick + 1;
-    if (human.actionPressed && gesture !== null) {
-      s.pendingExplanation = explainPress(before, humanId, gesture, pressTick, human.jumpCharge);
-    } else if (gesture === 'attack' && human.tipPressed) {
-      s.pendingExplanation = explainPress(before, humanId, 'attack', pressTick, 0.5);
-    } else if (gesture === 'attack' && human.groundHitPressed) {
-      s.pendingExplanation = explainPress(before, humanId, 'groundHit', pressTick);
-    }
-  }
-
   const commands = before.players.map((p) => (p.id === humanId
     ? human
     : (s.brains[p.id]?.think(before) ?? NEUTRAL_COMMAND)));
   const after = step(before, commands);
   s.fx.onEvents(after.events, after);
 
-  // Un plongeon n'a pas d'appui Action à expliquer (pas de pendingExplanation) : on le reconnaît à
-  // l'événement lui-même. Une touche de plongeon porte `dive: true`. Un raté (whiff) n'a pas de marque :
-  // seul un plongeon de l'humain en cours (PlayerState.dive) peut le produire, car le verrou du plongeon
-  // interdit tout appui Action jusqu'à sa fin, et la résolution a lieu avant cette fin (maxLeadTicks <
-  // slideTicks + recoveryTicks).
+  // La carte du geste vient des événements de l'humain, dans l'ordre où la simulation les a émis : le `press`
+  // (détail du jugement, au tick de l'appui) attend son résultat, `touch` ou `whiff` du même geste, qui peut
+  // arriver au même tick (geste immédiat) ou plus tard (attaque, contre). Un plongeon n'a pas de `press` :
+  // on le reconnaît à l'événement lui-même. Une touche de plongeon porte `dive: true`. Un raté (whiff) n'a
+  // pas de marque : seul un plongeon de l'humain en cours (PlayerState.dive) peut le produire, car le verrou
+  // du plongeon interdit tout appui Action jusqu'à sa fin, et la résolution a lieu avant cette fin
+  // (maxLeadTicks < slideTicks + recoveryTicks).
   const humanDiving = (after.players.find((p) => p.id === humanId)?.dive ?? null) !== null;
   for (const e of after.events) {
-    if ((e.type !== 'touch' && e.type !== 'whiff') || e.playerId !== humanId) continue;
-    const dive = e.type === 'touch' ? e.dive === true : humanDiving;
-    if (!dive && s.pendingExplanation === null) continue;
+    if ((e.type !== 'press' && e.type !== 'touch' && e.type !== 'whiff') || e.playerId !== humanId) continue;
+    if (e.type === 'press') {
+      s.pendingPress = e; // remplace le précédent : un press n'est jamais apparié au résultat d'un autre geste
+      continue;
+    }
+    // Un raté avec cause (ballon rejoué, contre manqué) n'est jamais celui d'un plongeon, même si l'humain a
+    // lancé son plongeon au tick où son saut de contre se termine : c'est le raté du contre.
+    const dive = e.type === 'touch' ? e.dive === true : humanDiving && e.cause === undefined;
+    const pending = s.pendingPress;
+    // Ni plongeon ni press du même geste : un résultat orphelin (appui d'un autre point, oublié) est ignoré.
+    if (!dive && (pending === null || pending.gesture !== e.gesture)) continue;
     s.lastPress = {
       tier: e.type === 'touch' ? e.tier : 'miss',
-      explanation: dive ? DIVE_EXPLANATION : s.pendingExplanation!,
+      breakdown: dive ? DIVE_BREAKDOWN : pending!.breakdown,
+      whiff: e.type === 'whiff',
+      whiffCause: e.type === 'whiff' ? e.cause ?? null : null,
       dive,
-      at: now,
+      at: s.gameTime,
     };
     s.lastQuality = e.type === 'touch' ? e.quality : 0;
-    if (!dive) s.pendingExplanation = null;
+    if (!dive) s.pendingPress = null;
   }
+  if (after.phase !== before.phase) s.pendingPress = null; // fin du point ou du service : plus aucun résultat à attendre
 
   s.events.push(...after.events);
   s.prev = isDiscontinuity(before, after) ? after : before;
@@ -293,8 +303,9 @@ function playStep(s: Session, frameInput: InputFrame, now: number): void {
 }
 
 /**
- * Avance une session d'une frame réelle de `frameDt` secondes ; `now` en secondes réelles ; `pointer` dit si la
- * souris est capturée et si la capture vient d'être perdue (perte = pause).
+ * Avance une session d'une frame réelle de `frameDt` secondes ; `pointer` dit si la souris est capturée et si
+ * la capture vient d'être perdue (perte = pause). `now` (secondes réelles) n'est plus utilisé : la carte du
+ * geste suit `Session.gameTime`, qui s'arrête en pause (Ruling 7).
  * Pendant la pause, ni l'impact ni la simulation n'avancent : un gel ou un ralenti reprend là où il
  * en était. Renvoie ce qu'il faut afficher (rendu et ATH).
  */
@@ -319,6 +330,7 @@ export function advanceFrame(
   } else {
     // Temps réel, y compris pendant un gel ou un ralenti ; plafonné comme l'accumulateur (onglet figé).
     const dt = Math.min(frameDt, MAX_FRAME_DT);
+    s.gameTime += dt; // avant les steps : la carte créée dans cette frame porte l'heure de la frame
     s.view = updateView(s.view, frameInput.look, dt);
     updateCharge(s, frameInput, dt);
     if (frameInput.command.divePressed) s.diveLatch = true;
@@ -328,7 +340,7 @@ export function advanceFrame(
     const timeScale = fx.timeScale;
     const { steps, acc } = consumeAccumulator(s.acc, frameDt, timeScale);
     s.acc = acc;
-    for (let i = 0; i < steps && s.curr.phase !== 'matchEnd'; i++) playStep(s, frameInput, now);
+    for (let i = 0; i < steps && s.curr.phase !== 'matchEnd'; i++) playStep(s, frameInput);
   }
 
   const { curr, lastPress } = s;
@@ -353,8 +365,8 @@ export function advanceFrame(
       ? {
         lastQuality: lastPress
           ? {
-            placement: lastPress.explanation.placement ?? 0,
-            timing: lastPress.explanation.timing ?? 0,
+            placement: lastPress.breakdown.placement ?? 0,
+            timing: lastPress.breakdown.timing ?? 0,
             quality: s.lastQuality,
           }
           : null,
@@ -380,7 +392,7 @@ export function advanceFrame(
     diveHint: !s.paused && diveHint(curr, humanId, command),
     diveReadiness: humanId === null ? 1 : diveReadiness(curr, humanId),
     lastPress,
-    now,
+    now: s.gameTime,
     view: s.view,
     mouseHint: showMouseHint({
       hasSession: true, paused: s.paused, locked: pointer.locked, requestPending: pointer.requestPending ?? false, device: frameInput.device,

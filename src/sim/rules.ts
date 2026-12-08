@@ -64,7 +64,7 @@ export function awardPoint(
 }
 
 export function newRally(): RallyState {
-  return { touchingTeam: null, touches: 0, lastToucherId: null };
+  return { touchingTeam: null, touches: 0, lastToucherId: null, firstToucherId: null };
 }
 
 export function registerTouch(
@@ -77,7 +77,9 @@ export function registerTouch(
   let fault: 'fourTouches' | 'doubleTouch' | null = null;
   if (sameTeam && touches > 3) fault = 'fourTouches';
   else if (sameTeam && rally.lastToucherId === playerId) fault = 'doubleTouch';
-  return { rally: { touchingTeam: team, touches, lastToucherId: playerId }, fault };
+  // Le premier toucheur change avec la possession (un contre compte comme une touche).
+  const firstToucherId = sameTeam ? rally.firstToucherId : playerId;
+  return { rally: { touchingTeam: team, touches, lastToucherId: playerId, firstToucherId }, fault };
 }
 
 export function judgeLanding(

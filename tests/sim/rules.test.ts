@@ -114,7 +114,7 @@ describe('registerTouch', () => {
     let rally = newRally();
     let fault: string | null = null;
     ({ rally, fault } = registerTouch(rally, 0, 0));
-    expect(rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0 });
+    expect(rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0, firstToucherId: 0 });
     ({ rally, fault } = registerTouch(rally, 1, 0));
     expect(fault).toBeNull();
     ({ rally, fault } = registerTouch(rally, 0, 0));
@@ -132,12 +132,60 @@ describe('registerTouch', () => {
     rally = registerTouch(rally, 1, 0).rally;
     const r = registerTouch(rally, 2, 1);
     expect(r.fault).toBeNull();
-    expect(r.rally).toEqual({ touchingTeam: 1, touches: 1, lastToucherId: 2 });
+    expect(r.rally).toEqual({ touchingTeam: 1, touches: 1, lastToucherId: 2, firstToucherId: 2 });
   });
   it('ne mute pas son entrée', () => {
     const rally = newRally();
     registerTouch(rally, 0, 0);
     expect(rally.touches).toBe(0);
+  });
+});
+
+describe('registerTouch : premier toucheur de la possession (spec 3v3 § 3.2)', () => {
+  it('newRally ne connaît pas de premier toucheur', () => {
+    expect(newRally().firstToucherId).toBeNull();
+  });
+  it('nouvelle possession : le toucheur devient le premier toucheur', () => {
+    expect(registerTouch(newRally(), 4, 1).rally.firstToucherId).toBe(4);
+  });
+  it('2e et 3e touches de la même équipe : le premier toucheur est conservé', () => {
+    let rally = registerTouch(newRally(), 1, 0).rally;
+    rally = registerTouch(rally, 2, 0).rally;
+    expect(rally.firstToucherId).toBe(1);
+    rally = registerTouch(rally, 1, 0).rally;
+    expect(rally.firstToucherId).toBe(1);
+  });
+  it('touche adverse : le premier toucheur est remplacé', () => {
+    let rally = registerTouch(newRally(), 1, 0).rally;
+    rally = registerTouch(rally, 2, 0).rally;
+    rally = registerTouch(rally, 5, 1).rally;
+    expect(rally.firstToucherId).toBe(5);
+  });
+  it("contre : le contreur devient le premier toucheur de la possession de son équipe", () => {
+    // L'équipe 1 attaque en 3e touche, le joueur 2 de l'équipe 0 contre, puis son coéquipier joue.
+    let rally = registerTouch(newRally(), 3, 1).rally;
+    rally = registerTouch(rally, 4, 1).rally;
+    rally = registerTouch(rally, 3, 1).rally;
+    rally = registerTouch(rally, 2, 0).rally; // contre
+    expect(rally.firstToucherId).toBe(2);
+    rally = registerTouch(rally, 0, 0).rally;
+    expect(rally).toEqual({ touchingTeam: 0, touches: 2, lastToucherId: 0, firstToucherId: 2 });
+  });
+});
+
+describe('awardPoint en 3 contre 3', () => {
+  it('sur des points alternés, chaque équipe fait tourner ses 3 serveurs : 0, 1, 2, 0', () => {
+    const cfg3: MatchConfig = { ...std, playersPerTeam: 3 };
+    let s = initialScore(0);
+    const seen: [number[], number[]] = [[s.serverIndex[0]], []];
+    // L'équipe qui ne sert pas gagne chaque point : le service change de camp à chaque point.
+    for (let i = 0; i < 7; i++) {
+      const winner = s.servingTeam === 0 ? 1 : 0;
+      s = awardPoint(s, winner, cfg3).score;
+      seen[winner].push(s.serverIndex[winner]);
+    }
+    expect(seen[0]).toEqual([0, 1, 2, 0]);
+    expect(seen[1]).toEqual([0, 1, 2, 0]);
   });
 });
 

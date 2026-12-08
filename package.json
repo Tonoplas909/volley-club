@@ -9,6 +9,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
+  "engines": {
+    "node": ">=22.12"
+  },
   "dependencies": {
     "three": "0.186.1"
   },

@@ -18,9 +18,9 @@ export interface HudView {
   diveHint: boolean;
   /** Recharge du plongeon de l'humain, de 0 (vient de plonger) à 1 (prêt). */
   diveReadiness: number;
-  /** Dernier appui de l'humain ; `at` en secondes réelles (performance.now() / 1000). */
+  /** Dernier appui de l'humain ; `at` en temps de jeu (Session.gameTime). */
   lastPress: LastPressView | null;
-  /** Secondes réelles. */
+  /** Temps de jeu en secondes (Session.gameTime, figé en pause) : ne sert qu'à la carte du geste. */
   now: number;
   /** Orientation de la caméra : le cône de la mini-carte la suit. */
   view: CameraView;

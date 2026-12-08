@@ -8,7 +8,7 @@ import {
 } from '../court';
 import { jumpApexTicks } from '../player';
 import { rngRange } from '../rng';
-import { attackTarget, contactPoint } from '../touch';
+import { attackTarget, contactPoint, opposingAttacker } from '../touch';
 import { TUNING } from '../tuning';
 import type { GameState, Gesture, PlayerRole, PlayerState, TeamId, Vec2, Vec3 } from '../types';
 
@@ -19,8 +19,6 @@ const ATTACK_RUNUP_DEPTH = 3.5;
 const BLOCK_DEPTH = 0.5;
 const DEFENSE_DEPTH = 6;
 const DEFENSE_DIAGONAL = -0.5;        // défenseur dans la diagonale : x = −0.5 · x de l'attaquant adverse
-/** Même règle que touch.ts : un adversaire à moins de 4 m du filet est un attaquant potentiel. */
-const ATTACKER_NEAR_NET_Z = 4;
 
 /** Visées candidates de l'attaque. */
 const ATTACK_AIM_X = [-1, -0.5, 0, 0.5, 1] as const;
@@ -32,6 +30,9 @@ const AIM_SCORE_NOISE = 0.3;
 /** Visée du service : x uniforme, composante avant uniforme. */
 const SERVE_AIM_X = { min: -1, max: 1 } as const;
 const SERVE_AIM_FORWARD = { min: -0.5, max: 1 } as const;
+
+/** Attaquant adverse : une seule règle, celle de touch.ts (Ruling 1). */
+export { opposingAttacker };
 
 /** Geste attendu de chaque rôle (le défenseur n'en a pas). */
 export const ROLE_GESTURE: Record<PlayerRole, Gesture | null> = {
@@ -51,7 +52,7 @@ export const ROLE_GESTURE: Record<PlayerRole, Gesture | null> = {
  * - `defending` : l'adversaire possède le ballon (touches ≥ 1) ;
  * - `covering` : le ballon part chez l'adversaire après une touche de l'équipe.
  */
-type Situation = 'serving' | 'awaitingServe' | 'receiving' | 'setting' | 'attacking' | 'defending' | 'covering';
+export type Situation = 'serving' | 'awaitingServe' | 'receiving' | 'setting' | 'attacking' | 'defending' | 'covering';
 
 const other = (team: TeamId): TeamId => (team === 0 ? 1 : 0);
 
@@ -63,6 +64,10 @@ function findPlayer(state: GameState, playerId: number): PlayerState {
 
 function xz(p: { x: number; z: number }): Vec2 {
   return { x: p.x, z: p.z };
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
 }
 
 function clampNorm(v: Vec2): Vec2 {
@@ -89,21 +94,8 @@ function argMin<T>(items: readonly T[], cost: (item: T) => number): T | null {
   return best;
 }
 
-/**
- * Attaquant adverse face à `team`, même règle que touch.ts : l'adversaire qui a une attaque
- * en attente, sinon l'adversaire (autre que le dernier toucheur) le plus proche du filet, à moins de 4 m.
- */
-export function opposingAttacker(state: GameState, team: TeamId): PlayerState | null {
-  const opponents = teamPlayers(state.players, other(team));
-  const pending = opponents.find((p) => p.pending?.gesture === 'attack');
-  if (pending) return pending;
-  const near = opponents.filter(
-    (p) => p.id !== state.rally.lastToucherId && Math.abs(p.pos.z) < ATTACKER_NEAR_NET_Z,
-  );
-  return argMin(near, (p) => Math.abs(p.pos.z));
-}
-
-function situationOf(state: GameState, team: TeamId): Situation {
+/** Situation de `team` dans l'échange (voir `Situation`). */
+export function teamSituation(state: GameState, team: TeamId): Situation {
   const { ball, rally } = state;
   if (state.phase !== 'rally' || ball.mode !== 'flying') {
     return team === state.score.servingTeam ? 'serving' : 'awaitingServe';
@@ -127,6 +119,12 @@ function landingXz(state: GameState): Vec2 {
   return xz(landingPoint(state.ball.traj));
 }
 
+/** Candidat le plus proche du point de frappe de l'attaque (ou du point de chute à défaut). */
+function nearestToHit(state: GameState, candidates: readonly PlayerState[]): PlayerState | null {
+  const hit = (candidates[0] && contactPoint(state, candidates[0].id, 'attack')) ?? landingXz(state);
+  return argMin(candidates, (p) => Math.hypot(p.pos.x - hit.x, p.pos.z - hit.z));
+}
+
 /** Rôles des joueurs de `team`, écrits dans `roles` (indexé par id). */
 function assignTeamRoles(state: GameState, team: TeamId, roles: PlayerRole[]): void {
   const members = teamPlayers(state.players, team);
@@ -136,7 +134,7 @@ function assignTeamRoles(state: GameState, team: TeamId, roles: PlayerRole[]): v
   };
   const lastToucher = state.rally.lastToucherId;
 
-  switch (situationOf(state, team)) {
+  switch (teamSituation(state, team)) {
     case 'serving': {
       const serverId = currentServerId(state);
       for (const p of members) set(p, p.id === serverId ? 'server' : 'defender');
@@ -148,17 +146,21 @@ function assignTeamRoles(state: GameState, team: TeamId, roles: PlayerRole[]): v
       return;
     case 'setting': {
       // Le passeur : parmi ceux qui n'ont pas touché, le plus proche de la zone de passe (0, s).
+      // Le dernier toucheur (le receveur) attaque ; les autres (à 3 joueurs et plus) couvrent.
       const zone = { x: 0, z: s * SET_ZONE_DEPTH };
       const candidates = members.filter((p) => p.id !== lastToucher);
       const setter = argMin(candidates, (p) => Math.hypot(p.pos.x - zone.x, p.pos.z - zone.z));
-      for (const p of members) set(p, p === setter ? 'setter' : 'attacker');
+      for (const p of members) {
+        if (p === setter) set(p, 'setter');
+        else set(p, p.id === lastToucher ? 'attacker' : 'defender');
+      }
       return;
     }
     case 'attacking': {
-      // L'attaquant : parmi ceux qui n'ont pas touché, le plus proche du point de frappe (en 2v2, l'autre joueur).
+      // L'attaquant : parmi ceux qui n'ont pas touché, le premier toucheur (le receveur), sinon le plus
+      // proche du point de frappe. En 2v2, il n'y a qu'un candidat : l'autre joueur.
       const candidates = members.filter((p) => p.id !== lastToucher);
-      const hit = (candidates[0] && contactPoint(state, candidates[0].id, 'attack')) ?? landingXz(state);
-      const attacker = argMin(candidates, (p) => Math.hypot(p.pos.x - hit.x, p.pos.z - hit.z));
+      const attacker = candidates.find((p) => p.id === state.rally.firstToucherId) ?? nearestToHit(state, candidates);
       for (const p of members) set(p, p === attacker ? 'attacker' : 'defender');
       return;
     }
@@ -189,7 +191,7 @@ export function assignRoles(state: GameState): PlayerRole[] {
  * pile sur une frontière laneOf désigne un seul couloir (point de vigilance 4).
  */
 export function whoTakesBall(state: GameState, team: TeamId): number | null {
-  const situation = situationOf(state, team);
+  const situation = teamSituation(state, team);
   if (situation === 'serving') return state.phase === 'serve' ? currentServerId(state) : null;
   if (situation === 'awaitingServe' || situation === 'covering') return null;
 
@@ -207,8 +209,77 @@ export function whoTakesBall(state: GameState, team: TeamId): number | null {
   return members.find((p) => roles[p.id] === wanted)?.id ?? null;
 }
 
-/** Position voulue par le rôle, hors joueur désigné pour le contact. */
-function rolePosition(state: GameState, player: PlayerState, role: PlayerRole): Vec2 {
+/**
+ * Les `k` premiers postes de défense de `team` face à un attaquant adverse en x = `ax` (spec 3v3 § 3.4) :
+ * 1. diagonale profonde (la formule à 2 joueurs) ; 2. ligne ; 3. couverture courte (feinte).
+ * Si la ligne est à moins de `minGap` de la diagonale (attaquant au centre), elle est décalée en x = ±shiftX,
+ * du côté opposé à la diagonale (vers +shiftX si la diagonale est en x = 0).
+ */
+export function defenseSlots(ax: number, team: TeamId, k: number): Vec2[] {
+  const DS = TUNING.ai.defenseSlots;
+  const s = sideOf(team);
+  const diagonal: Vec2 = { x: DEFENSE_DIAGONAL * ax, z: s * DEFENSE_DEPTH };
+  let line: Vec2 = { x: clamp(DS.lineFactor * ax, -DS.lineMaxX, DS.lineMaxX), z: s * DS.lineDepth };
+  if (Math.hypot(line.x - diagonal.x, line.z - diagonal.z) < DS.minGap) {
+    line = { x: diagonal.x > 0 ? -DS.shiftX : DS.shiftX, z: line.z };
+  }
+  const short: Vec2 = { x: 0, z: s * DS.shortDepth };
+  return [diagonal, line, short].slice(0, k);
+}
+
+/** Permutations de [0, n[ dans l'ordre lexicographique (n ≤ 3 en pratique : 6 permutations au plus). */
+function permutations(n: number): number[][] {
+  const out: number[][] = [];
+  const extend = (prefix: number[]): void => {
+    if (prefix.length === n) {
+      out.push(prefix);
+      return;
+    }
+    for (let i = 0; i < n; i++) if (!prefix.includes(i)) extend([...prefix, i]);
+  };
+  extend([]);
+  return out;
+}
+
+/**
+ * Affectation joueur → poste qui minimise la somme des distances xz. Les joueurs sont triés par id ;
+ * le poste j revient au joueur d'indice perm[j], les permutations sont énumérées dans l'ordre
+ * lexicographique et la première de coût minimal l'emporte (à égalité, le plus petit id prend le premier poste).
+ */
+export function assignSlots(players: readonly PlayerState[], slots: readonly Vec2[]): Map<number, Vec2> {
+  const sorted = [...players].sort((a, b) => a.id - b.id);
+  const k = Math.min(sorted.length, slots.length);
+  const cost = (perm: number[]) => {
+    let sum = 0;
+    for (let j = 0; j < k; j++) {
+      const p = sorted[perm[j]!]!;
+      sum += Math.hypot(p.pos.x - slots[j]!.x, p.pos.z - slots[j]!.z);
+    }
+    return sum;
+  };
+  const best = argMin(permutations(sorted.length), cost) ?? [];
+  const out = new Map<number, Vec2>();
+  for (let j = 0; j < k; j++) out.set(sorted[best[j]!]!.id, slots[j]!);
+  return out;
+}
+
+/**
+ * Poste d'un défenseur à 3 joueurs et plus (Ruling 2) : en `defending` ou `covering` face à un attaquant
+ * adverse identifié, un poste distinct par défenseur ; sinon (couvreur de sa propre possession, service),
+ * le centre de son couloir.
+ */
+function defenderPositionN(state: GameState, player: PlayerState, roles: readonly PlayerRole[], laneX: number): Vec2 {
+  const team = player.team;
+  const situation = teamSituation(state, team);
+  const attacker = situation === 'defending' || situation === 'covering' ? opposingAttacker(state, team) : null;
+  if (!attacker) return { x: laneX, z: sideOf(team) * RECEIVE_DEPTH };
+  const defenders = teamPlayers(state.players, team).filter((p) => roles[p.id] === 'defender');
+  const slots = defenseSlots(attacker.pos.x, team, defenders.length);
+  return assignSlots(defenders, slots).get(player.id) ?? { x: laneX, z: sideOf(team) * RECEIVE_DEPTH };
+}
+
+/** Position voulue par le rôle, hors joueur désigné pour le contact. `roles` : rôles de tous les joueurs. */
+function rolePosition(state: GameState, player: PlayerState, role: PlayerRole, roles: readonly PlayerRole[]): Vec2 {
   const s = sideOf(player.team);
   const laneX = laneCenterX(player.laneIndex, state.config.playersPerTeam);
   switch (role) {
@@ -225,6 +296,7 @@ function rolePosition(state: GameState, player: PlayerState, role: PlayerRole): 
       return { x, z: s * BLOCK_DEPTH };
     }
     case 'defender': {
+      if (state.config.playersPerTeam >= 3) return defenderPositionN(state, player, roles, laneX);
       const attacker = opposingAttacker(state, player.team);
       // Sans attaquant adverse identifié : position de base, au centre du couloir.
       return attacker
@@ -241,7 +313,8 @@ function rolePosition(state: GameState, player: PlayerState, role: PlayerRole): 
  */
 export function targetPosition(state: GameState, playerId: number): Vec2 {
   const player = findPlayer(state, playerId);
-  const role = assignRoles(state)[playerId] ?? 'defender';
+  const roles = assignRoles(state);
+  const role = roles[playerId] ?? 'defender';
   if (whoTakesBall(state, player.team) === playerId) {
     const gesture = ROLE_GESTURE[role];
     if (gesture === 'reception') return contactPoint(state, playerId, gesture) ?? landingXz(state);
@@ -254,7 +327,7 @@ export function targetPosition(state: GameState, playerId: number): Vec2 {
       if (c) return { x: c.x, z: sideOf(player.team) * BLOCK_DEPTH };
     }
   }
-  return rolePosition(state, player, role);
+  return rolePosition(state, player, role, roles);
 }
 
 /**

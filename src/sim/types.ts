@@ -71,6 +71,8 @@ export type RallyState = {
   touchingTeam: TeamId | null;
   touches: number;          // touches consécutives de touchingTeam
   lastToucherId: number | null;
+  /** Auteur de la 1re touche de la possession en cours (touchingTeam), null avant toute touche. */
+  firstToucherId: number | null;
 };
 
 export type Score = {
@@ -97,9 +99,24 @@ export type MatchPhase = 'placement' | 'serve' | 'rally' | 'pointScored' | 'setE
 export type PointReason =
   | 'landedIn' | 'out' | 'fourTouches' | 'doubleTouch' | 'antenna' | 'serveFault' | 'serveTimeout';
 
+/**
+ * Détail du jugement d'un appui par la simulation (evaluatePress). `null` = non défini ou raté :
+ * placement hors portée, timing hors fenêtre, distance ou écart inconnus (pas d'instant idéal).
+ */
+export type PressBreakdown = {
+  placement: number | null; // null = hors portée
+  timing: number | null;    // null = hors fenêtre
+  distance: number | null;  // m, comme utilisé par la sim ; null si pas d'instant idéal
+  deltaTicks: number | null; // appui − instant idéal ; null si le ballon n'atteint jamais la hauteur de contact
+};
+
+/** Cause portée par un `whiff` quand le détail du `press` ne suffit pas à l'expliquer. */
+export type WhiffCause = 'ballChanged' | 'blockMissed';
+
 export type GameEvent =
   | { type: 'touch'; playerId: number; gesture: Gesture; quality: number; tier: QualityTier; dive?: true }
-  | { type: 'whiff'; playerId: number; gesture: Gesture }
+  | { type: 'press'; playerId: number; gesture: Gesture; quality: number | null; breakdown: PressBreakdown }
+  | { type: 'whiff'; playerId: number; gesture: Gesture; cause?: WhiffCause }
   | { type: 'dive'; playerId: number }
   | { type: 'net'; team: TeamId }
   | { type: 'point'; winner: TeamId; reason: PointReason }

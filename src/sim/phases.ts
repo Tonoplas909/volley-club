@@ -8,11 +8,12 @@ import {
   awardPoint, judgeAntenna, judgeLanding, newRally, registerTouch, setsToWin,
 } from './rules';
 import {
-  deviate, evaluatePress, gestureFor, groundHitTarget, idealTarget, qualityTier, strikeTarget, type TouchTarget,
+  deviate, evaluatePress, gestureFor, groundHitTarget, idealTarget, qualityTier, strikeTarget, type PressEvaluation,
+  type TouchTarget,
 } from './touch';
 import { TUNING } from './tuning';
 import type {
-  Command, GameState, Gesture, MatchPhase, PlayerState, PointReason, TeamId,
+  Command, GameEvent, GameState, Gesture, MatchPhase, PlayerState, PointReason, TeamId,
   Trajectory, Vec2, Vec3,
 } from './types';
 
@@ -38,6 +39,14 @@ const other = (team: TeamId): TeamId => (team === 0 ? 1 : 0);
 function clampNorm(v: Vec2): Vec2 {
   const n = Math.hypot(v.x, v.z);
   return n > 1 ? { x: v.x / n, z: v.z / n } : { x: v.x, z: v.z };
+}
+
+/**
+ * Événement `press` d'un appui évalué (spec 3v3 et finitions § 5.2) : le détail du jugement, émis au tick
+ * de l'appui avant le résultat. Il ne consomme aucun tirage et ne change aucun état.
+ */
+function pressEvent(playerId: number, gesture: Gesture, ev: PressEvaluation): GameEvent {
+  return { type: 'press', playerId, gesture, quality: ev.quality, breakdown: ev.breakdown };
 }
 
 /** Orientation face au filet (0 = regarde vers +z). */
@@ -171,9 +180,10 @@ function tossBall(s: GameState, server: PlayerState, cmd: Command): void {
 /** 2e appui : frappe. Un raté laisse retomber le ballon (faute de service à l'atterrissage). */
 function hitServe(s: GameState, server: PlayerState, cmd: Command): void {
   const ev = evaluatePress(s, server.id, 'serve');
+  s.events.push(pressEvent(server.id, 'serve', ev));
   server.pending = null;
   server.lockedUntilTick = s.tick + T.lockTicks;
-  if (!ev) {
+  if (ev.quality === null) {
     s.events.push({ type: 'whiff', playerId: server.id, gesture: 'serve' });
     return;
   }
@@ -204,7 +214,16 @@ function actPlayer(s: GameState, index: number, cmdOf: CommandOf): void {
   const prev = s.players[index]!;
   const cmd = cmdOf(prev.id);
   const p = advancePlayer(prev, clampNorm(cmd.move), s.tick); // glissade si un plongeon est en cours
-  if (p.pending?.gesture === 'block' && s.tick >= p.pending.resolveTick) p.pending = null; // saut terminé
+  if (p.pending?.gesture === 'block' && s.tick >= p.pending.resolveTick) {
+    // Saut terminé sans interception (tryBlock efface la pending quand il intercepte) : contre manqué,
+    // sauf si un coéquipier a contré ce ballon pendant ce saut (tryBlock n'efface que la pending de celui qui
+    // intercepte) : le contre de l'équipe a réussi, l'autre contreur n'a rien à se reprocher.
+    const { pressTick } = p.pending;
+    p.pending = null;
+    const last = s.ball.lastTouch;
+    const teammateBlocked = last !== null && last.gesture === 'block' && last.team === p.team && last.tick >= pressTick;
+    if (!teammateBlocked) s.events.push({ type: 'whiff', playerId: p.id, gesture: 'block', cause: 'blockMissed' });
+  }
   s.players[index] = p;
 
   // Geste possible à ce tick, calculé seulement si un bouton de geste est appuyé.
@@ -244,8 +263,9 @@ function actPlayer(s: GameState, index: number, cmdOf: CommandOf): void {
 /** Réception ou passe : contact résolu à l'instant de l'appui. */
 function playContact(s: GameState, p: PlayerState, gesture: 'reception' | 'set', cmd: Command): void {
   const ev = evaluatePress(s, p.id, gesture);
+  s.events.push(pressEvent(p.id, gesture, ev));
   p.lockedUntilTick = s.tick + T.lockTicks;
-  if (!ev) {
+  if (ev.quality === null) {
     s.events.push({ type: 'whiff', playerId: p.id, gesture });
     return;
   }
@@ -256,8 +276,9 @@ function playContact(s: GameState, p: PlayerState, gesture: 'reception' | 'set',
 /** Frappe pieds au sol (spec Attaque v2 § 7) : geste immédiat, sans saut, jugé comme une réception. */
 function playGroundHit(s: GameState, p: PlayerState, cmd: Command): void {
   const ev = evaluatePress(s, p.id, 'groundHit');
+  s.events.push(pressEvent(p.id, 'groundHit', ev));
   p.lockedUntilTick = s.tick + T.lockTicks;
-  if (!ev) {
+  if (ev.quality === null) {
     s.events.push({ type: 'whiff', playerId: p.id, gesture: 'groundHit' });
     return;
   }
@@ -275,7 +296,10 @@ function startJumpGesture(s: GameState, index: number, gesture: 'attack' | 'bloc
   const attack = gesture === 'attack';
   const charge = attack && !tip ? cmd.jumpCharge : MEDIAN_CHARGE;
   const h = attack ? jumpHeightFor(charge) : TUNING.player.jumpHeight;
-  const quality = evaluatePress(s, s.players[index]!.id, gesture, charge)?.quality ?? null;
+  const playerId = s.players[index]!.id;
+  const ev = evaluatePress(s, playerId, gesture, charge);
+  s.events.push(pressEvent(playerId, gesture, ev));
+  const quality = ev.quality;
   const p = startJump(s.players[index]!, s.tick, h);
   const resolveTick = s.tick + (attack ? jumpApexTicks(h) : jumpDurationTicks(h));
   p.pending = {
@@ -303,7 +327,9 @@ function resolvePendingAttacks(s: GameState, cmdOf: CommandOf): void {
     // Si le ballon a été rejoué depuis l'appui (filet, contre…), l'évaluation n'est plus valable.
     const sameBall = s.ball.traj.startTick <= pending.pressTick;
     if (pending.quality === null || !sameBall) {
-      s.events.push({ type: 'whiff', playerId: p.id, gesture: 'attack' });
+      // Bien évaluée mais rejouée avant le sommet : « Ballon déjà joué ». Sinon le détail du press suffit.
+      const cause = pending.quality !== null && !sameBall ? ({ cause: 'ballChanged' } as const) : {};
+      s.events.push({ type: 'whiff', playerId: p.id, gesture: 'attack', ...cause });
       continue;
     }
     if (!countTouch(s, p)) return;

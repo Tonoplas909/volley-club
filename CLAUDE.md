@@ -65,6 +65,20 @@ Le principe du tableau :
 - **sonnet** pour les modules standards et les relectures ;
 - **opus** là où le jugement compte : ressenti des gestes, intégration de la simulation, IA, réglage, revue finale.
 
+### Chantier « 3 contre 3 et finitions »
+
+Plan : `docs/superpowers/plans/2026-12-07-volley-club-3v3-finitions.md`. Spec : `docs/superpowers/specs/2026-12-07-volley-club-3v3-finitions-design.md`.
+
+| Tâche | Modèle implémenteur | Statut |
+|---|---|---|
+| 1 Simulation et IA 3v3 | **opus** | ✅ fait |
+| 2 Simulation : détail d'`evaluatePress`, événement `press`, contre manqué | sonnet | ✅ fait |
+| 3 Frame et carte du geste | sonnet | ✅ fait |
+| 4 Sons : `soundsFor` et moteur Web Audio | sonnet | ✅ fait |
+| 5 Réglages enregistrés, menu et branchement dans `main.ts` | sonnet | ✅ fait |
+| 6 Build sans avertissement, Node, CI et documentation | haiku | ✅ fait |
+| Revue finale de la branche | **opus** | ✅ fait |
+
 ### Préparer les fiches de tâche
 
 L'espace de travail `.superpowers/sdd/` est ignoré par git, donc il faut le recréer sur une nouvelle machine. Le script `task-brief` du projet reconnaît les titres « ### Tâche N : ».

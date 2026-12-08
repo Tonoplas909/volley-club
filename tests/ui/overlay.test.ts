@@ -2,14 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { launchTo, positionAt, secondsSince } from '../../src/sim/ball';
 import { canStartDive, diveOpportunity } from '../../src/sim/dive';
 import { initialScore, newRally } from '../../src/sim/rules';
-import { jumpApexTicks } from '../../src/sim/player';
-import { contactPoint, evaluatePress, idealPressTick, timingScore } from '../../src/sim/touch';
+import { contactPoint, idealPressTick } from '../../src/sim/touch';
 import { TUNING } from '../../src/sim/tuning';
 import type {
   Command, GameState, Gesture, PlayerState, TeamId, Trajectory, Vec2, Vec3,
 } from '../../src/sim/types';
 import {
-  TIMING_RING_TICKS, diveGaugeView, diveHint, diveReadiness, expectedGesture, explainPress, timingRing,
+  TIMING_RING_TICKS, diveGaugeView, diveHint, diveReadiness, expectedGesture, timingRing,
 } from '../../src/ui/overlay';
 
 const R = TUNING.ball.radius;
@@ -57,7 +56,7 @@ function rallyState(traj: Trajectory, tick: number, touch: Touch = OPPONENT_ATTA
       pos: positionAt(traj, secondsSince(traj, tick)),
       lastTouch: { playerId: touch.toucher, team: touch.team, gesture: touch.gesture, tick: 0 },
     },
-    rally: { touchingTeam: touch.team, touches: touch.touches, lastToucherId: touch.toucher },
+    rally: { touchingTeam: touch.team, touches: touch.touches, lastToucherId: touch.toucher, firstToucherId: null },
     score: initialScore(0),
     rng: 1,
     lastPoint: null,
@@ -291,116 +290,6 @@ describe('expectedGesture', () => {
 
   it('service : pendant le lancer', () => {
     expect(expectedGesture(tossState(), HUMAN, NEUTRAL)).toEqual({ gesture: 'serve', inReach: true });
-  });
-});
-
-describe('explainPress', () => {
-  const reception = standOn(rallyState(INTO_HUMAN_LANE, 10), HUMAN, 'reception');
-  const ideal = idealPressTick(reception, HUMAN, 'reception')!;
-
-  it('au tick idéal, sous le contact : tout à 1', () => {
-    expect(explainPress(reception, HUMAN, 'reception', ideal)).toEqual({
-      placement: 1, timing: 1, distance: 0, deltaTicks: 0,
-    });
-  });
-
-  it('à 2 m du contact : placement nul (trop loin)', () => {
-    const c = contactPoint(reception, HUMAN, 'reception')!;
-    const far = moved(reception, HUMAN, { x: c.x, z: c.z - 2 });
-    const e = explainPress(far, HUMAN, 'reception', ideal);
-    expect(e.placement).toBeNull();
-    expect(e.distance).toBeCloseTo(2);
-    expect(e.timing).toBe(1);
-  });
-
-  it('20 ticks trop tôt : timing nul, écart négatif', () => {
-    const e = explainPress(reception, HUMAN, 'reception', ideal - 20);
-    expect(e.timing).toBeNull();
-    expect(e.deltaTicks).toBe(-20);
-    expect(e.placement).toBe(1);
-  });
-
-  it('concorde avec evaluatePress (note de placement et de timing)', () => {
-    const c = contactPoint(reception, HUMAN, 'reception')!;
-    const off = moved(reception, HUMAN, { x: c.x, z: c.z - 0.9 });
-    const tick = ideal + 4;
-    const ev = evaluatePress(atTick(off, tick), HUMAN, 'reception')!;
-    const e = explainPress(off, HUMAN, 'reception', tick);
-    expect(e.placement).toBeCloseTo(ev.placement);
-    expect(e.timing).toBeCloseTo(ev.timing);
-  });
-
-  it("attaque : la distance part de la position projetée au sommet du saut", () => {
-    const s = standOn(
-      rallyState(HIGH_NEAR_NET, 10, { toucher: TEAMMATE, team: 0, touches: 2, gesture: 'set' }),
-      HUMAN, 'attack',
-    );
-    const t = idealPressTick(s, HUMAN, 'attack')!;
-    expect(explainPress(s, HUMAN, 'attack', t).distance).toBeCloseTo(0);
-    const human = s.players[HUMAN]!;
-    const running = moved(s, HUMAN, { x: human.pos.x, z: human.pos.z }, { x: 0, z: -TUNING.player.maxSpeed });
-    const lead = jumpApexTicks() / TUNING.tickRate;
-    expect(explainPress(running, HUMAN, 'attack', t).distance).toBeCloseTo(TUNING.player.maxSpeed * lead);
-    const ev = evaluatePress(atTick(running, t), HUMAN, 'attack');
-    expect(explainPress(running, HUMAN, 'attack', t).placement === null).toBe(ev === null);
-  });
-
-  it('service : distance 0, timing sur le lancer', () => {
-    const s = tossState();
-    const t = idealPressTick(s, HUMAN, 'serve')!;
-    expect(explainPress(s, HUMAN, 'serve', t)).toEqual({ placement: 1, timing: 1, distance: 0, deltaTicks: 0 });
-    expect(explainPress(s, HUMAN, 'serve', t + 40).timing).toBeNull();
-  });
-
-  it('contre : timing de synchronisation (plus tolérant que le timing ordinaire)', () => {
-    const set = launchTo({ x: 1, y: 0.8, z: 5 }, { x: 1, y: R, z: 1 }, 2.0, 0);
-    const base = rallyState(set, 10, { toucher: 2, team: 1, touches: 2, gesture: 'set' });
-    const s = moved(moved(base, 3, { x: 1, z: 1 }), TEAMMATE, { x: 3, z: -6 });
-    const t = idealPressTick(s, HUMAN, 'block')!;
-    // Zone parfaite de synchronisation plus large que celle du timing ordinaire : le timing du contre
-    // vaut 1 là où le timing ordinaire serait déjà dégradé (les fenêtres max sont égales depuis la V1.1).
-    const delta = TUNING.touch.block.syncPerfectTicks;
-    expect(delta).toBeGreaterThan(TUNING.touch.timing.perfectTicks);
-    expect(timingScore(delta)).toBeLessThan(1);
-    const e = explainPress(s, HUMAN, 'block', t + delta);
-    expect(e.timing).toBe(1);
-    expect(e.distance).toBe(0);
-    expect(explainPress(s, HUMAN, 'block', t + TUNING.touch.block.syncMaxTicks).timing).not.toBeNull();
-    expect(explainPress(s, HUMAN, 'block', t + TUNING.touch.block.syncMaxTicks + 1).timing).toBeNull();
-  });
-
-  it('concordance avec evaluatePress pour le service, le contre et l\'attaque (placement et timing)', () => {
-    const serve = tossState();
-    const serveIdeal = idealPressTick(serve, HUMAN, 'serve')!;
-
-    const set = launchTo({ x: 1, y: 0.8, z: 5 }, { x: 1, y: R, z: 1 }, 2.0, 0);
-    const blockBase = rallyState(set, 10, { toucher: 2, team: 1, touches: 2, gesture: 'set' });
-    const block = moved(moved(blockBase, 3, { x: 1, z: 1 }), TEAMMATE, { x: 3, z: -6 });
-    const blockIdeal = idealPressTick(block, HUMAN, 'block')!;
-
-    const attack = standOn(
-      rallyState(HIGH_NEAR_NET, 10, { toucher: TEAMMATE, team: 0, touches: 2, gesture: 'set' }),
-      HUMAN, 'attack',
-    );
-    const attackIdeal = idealPressTick(attack, HUMAN, 'attack')!;
-    const h = attack.players[HUMAN]!;
-    const drifting = moved(attack, HUMAN, { x: h.pos.x, z: h.pos.z }, { x: 0.5, z: -1 });
-
-    const cases: [GameState, Gesture, number][] = [
-      [serve, 'serve', serveIdeal],
-      [block, 'block', blockIdeal],
-      [attack, 'attack', attackIdeal],
-      [drifting, 'attack', attackIdeal],
-    ];
-    for (const [state, gesture, ideal] of cases) {
-      for (const dt of [-3, 0, 5]) {
-        const ev = evaluatePress(atTick(state, ideal + dt), HUMAN, gesture);
-        const ex = explainPress(state, HUMAN, gesture, ideal + dt);
-        expect(ev).not.toBeNull();
-        expect(ex.placement).toBeCloseTo(ev!.placement);
-        expect(ex.timing).toBeCloseTo(ev!.timing);
-      }
-    }
   });
 });
 

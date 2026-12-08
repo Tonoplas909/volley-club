@@ -196,6 +196,8 @@ export function createPlayers(): PlayersView {
     group,
     onEvents(events, time) {
       for (const e of events) {
+        // Un contre manqué est signalé à l'atterrissage : la pose de contre ne doit pas se rejouer.
+        if (e.type === 'whiff' && e.cause === 'blockMissed') continue;
         if (e.type === 'touch' || e.type === 'whiff') anims.set(e.playerId, { gesture: e.gesture, start: time });
       }
     },
