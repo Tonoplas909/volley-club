@@ -28,7 +28,7 @@ export function isInReach(
     const contact = contactPoint(state, player.id, 'block');
     return contact !== null && Math.abs(contact.x - player.pos.x) <= TUNING.touch.block.halfWidth;
   }
-  return evaluatePress({ ...state, tick: ideal }, player.id, gesture, charge) !== null;
+  return evaluatePress({ ...state, tick: ideal }, player.id, gesture, charge).quality !== null;
 }
 
 /**

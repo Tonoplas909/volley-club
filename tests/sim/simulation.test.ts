@@ -103,6 +103,10 @@ function touchesAndWhiffs(events: GameEvent[]): GameEvent[] {
   return events.filter((e) => e.type === 'touch' || e.type === 'whiff');
 }
 
+function pressEvents(events: GameEvent[]): Extract<GameEvent, { type: 'press' }>[] {
+  return events.filter((e): e is Extract<GameEvent, { type: 'press' }> => e.type === 'press');
+}
+
 describe('createInitialState', () => {
   it('est déterministe pour une seed donnée, en phase placement', () => {
     const a = createInitialState(CONFIG);
@@ -200,7 +204,8 @@ describe('service (point de vigilance 2)', () => {
     const id = currentServerId(s0);
     const tossed = step(s0, press(id));
     const hit = step(tossed, press(id)); // 1 tick après le lancer, loin du sommet
-    expect(hit.events).toEqual([{ type: 'whiff', playerId: id, gesture: 'serve' }]);
+    expect(hit.events.map((e) => e.type)).toEqual(['press', 'whiff']);
+    expect(hit.events[1]).toEqual({ type: 'whiff', playerId: id, gesture: 'serve' });
     expect(hit.phase).toBe('serve');
     const { state: s, events } = runUntil(hit, (x) => x.phase !== 'serve', 300);
     expect(touchesAndWhiffs(events)).toEqual([]);
@@ -219,7 +224,7 @@ describe('service (point de vigilance 2)', () => {
     const s = step(ready, press(id));
     expect(s.tick).toBe(resolveTick);
     expect(s.phase).toBe('rally');
-    expect(s.events).toEqual([{ type: 'touch', playerId: id, gesture: 'serve', quality: 1, tier: 'perfect' }]);
+    expect(touchesAndWhiffs(s.events)).toEqual([{ type: 'touch', playerId: id, gesture: 'serve', quality: 1, tier: 'perfect' }]);
     expect(s.ball.lastTouch).toMatchObject({ playerId: id, team, gesture: 'serve' });
     expect(s.rally).toMatchObject({ touchingTeam: team, touches: 0 });
     const land = landingPoint(s.ball.traj);
@@ -245,8 +250,9 @@ describe('réception', () => {
     const ideal = idealPressTick(s0, 0, 'reception')!;
     const ready = runToTickBefore(s0, ideal);
     const s = step(ready, press(0));
-    expect(s.events).toHaveLength(1);
-    expect(s.events[0]).toMatchObject({ type: 'touch', playerId: 0, gesture: 'reception', tier: 'perfect' });
+    expect(s.events).toHaveLength(2);
+    expect(s.events[0]).toMatchObject({ type: 'press', playerId: 0, gesture: 'reception', quality: 1 });
+    expect(s.events[1]).toMatchObject({ type: 'touch', playerId: 0, gesture: 'reception', tier: 'perfect' });
     const land = landingPoint(s.ball.traj);
     expect(Math.abs(land.x - 0)).toBeLessThanOrEqual(0.5);
     expect(Math.abs(land.z - -1)).toBeLessThanOrEqual(0.5);
@@ -260,9 +266,77 @@ describe('réception', () => {
     const ideal = idealPressTick(s0, 0, 'reception')!;
     const early = ideal - TUNING.touch.timing.maxTicks - 5;
     const s = step(runToTickBefore(s0, early), press(0));
-    expect(s.events).toEqual([{ type: 'whiff', playerId: 0, gesture: 'reception' }]);
+    expect(touchesAndWhiffs(s.events)).toEqual([{ type: 'whiff', playerId: 0, gesture: 'reception' }]);
     expect(s.players[0]!.lockedUntilTick).toBe(early + TUNING.touch.lockTicks);
     expect(s.ball.traj).toEqual(s0.ball.traj);
+  });
+});
+
+describe('événement press (spec 3v3 et finitions § 5.2)', () => {
+  it('réception hors portée : press (placement null) puis whiff, dans le même tick', () => {
+    const s0 = receptionState();
+    s0.players[0]!.pos.x += 3;
+    const ideal = idealPressTick(s0, 0, 'reception')!;
+    const s = step(runToTickBefore(s0, ideal), press(0));
+    expect(s.tick).toBe(ideal);
+    expect(s.events).toHaveLength(2);
+    expect(s.events[0]).toMatchObject({
+      type: 'press', playerId: 0, gesture: 'reception', quality: null,
+      breakdown: { placement: null, timing: 1, deltaTicks: 0 },
+    });
+    expect(pressEvents(s.events)[0]!.breakdown.distance).toBeGreaterThan(TUNING.touch.reach.max);
+    expect(s.events[1]).toEqual({ type: 'whiff', playerId: 0, gesture: 'reception' });
+  });
+
+  it('réception trop tôt : press avec timing null et deltaTicks négatif', () => {
+    const s0 = receptionState();
+    const ideal = idealPressTick(s0, 0, 'reception')!;
+    const early = ideal - TUNING.touch.timing.maxTicks - 5;
+    const s = step(runToTickBefore(s0, early), press(0));
+    const [ev] = pressEvents(s.events);
+    expect(ev).toMatchObject({ quality: null, breakdown: { timing: null, deltaTicks: early - ideal } });
+    expect(ev!.breakdown.deltaTicks).toBeLessThan(0);
+  });
+
+  it('réception parfaite : press puis touch, avec la même qualité', () => {
+    const s0 = receptionState();
+    const ideal = idealPressTick(s0, 0, 'reception')!;
+    const s = step(runToTickBefore(s0, ideal), press(0));
+    expect(s.events.map((e) => e.type)).toEqual(['press', 'touch']);
+    const [ev] = pressEvents(s.events);
+    const touch = s.events[1]!;
+    expect(touch.type === 'touch' && touch.quality).toBe(1);
+    expect(ev).toMatchObject({ playerId: 0, gesture: 'reception', quality: 1 });
+    expect(ev!.breakdown).toMatchObject({ placement: 1, timing: 1, deltaTicks: 0 });
+    expect(ev!.breakdown.distance).toBeCloseTo(0, 9);
+  });
+
+  it('service : le lancer n émet pas de press ; la frappe émet press puis touch', () => {
+    const s0 = toServe();
+    const id = currentServerId(s0);
+    const tossed = step(s0, press(id));
+    expect(pressEvents(tossed.events)).toEqual([]);
+    const resolveTick = tossed.players.find((p) => p.id === id)!.pending!.resolveTick;
+    const s = step(runToTickBefore(tossed, resolveTick), press(id));
+    expect(s.events).toEqual([
+      { type: 'press', playerId: id, gesture: 'serve', quality: 1, breakdown: { placement: 1, timing: 1, distance: 0, deltaTicks: 0 } },
+      { type: 'touch', playerId: id, gesture: 'serve', quality: 1, tier: 'perfect' },
+    ]);
+  });
+
+  it('service hors fenêtre : press (timing null) puis whiff', () => {
+    const s0 = toServe();
+    const id = currentServerId(s0);
+    const hit = step(step(s0, press(id)), press(id));
+    expect(hit.events.map((e) => e.type)).toEqual(['press', 'whiff']);
+    expect(hit.events[0]).toMatchObject({ gesture: 'serve', quality: null, breakdown: { placement: 1, timing: null, distance: 0 } });
+  });
+
+  it('plongeon : aucun press', () => {
+    const s0 = receptionState();
+    const s = step(s0, only(0, { divePressed: true }));
+    expect(s.events).toContainEqual({ type: 'dive', playerId: 0 });
+    expect(pressEvents(s.events)).toEqual([]);
   });
 });
 
@@ -327,13 +401,15 @@ describe('attaque', () => {
     const s0 = attackState();
     const ideal = idealPressTick(s0, 0, 'attack')!;
     const pressed = step(runToTickBefore(s0, ideal), press(0));
-    expect(pressed.events).toEqual([]);
+    // L'appui émet son détail tout de suite ; le touch n'arrive qu'au sommet du saut.
+    expect(pressed.events).toHaveLength(1);
+    expect(pressed.events[0]).toMatchObject({ type: 'press', playerId: 0, gesture: 'attack', quality: 1 });
     expect(pressed.players[0]!.pending).toMatchObject({ gesture: 'attack', resolveTick: ideal + jumpApexTicks() });
     const before = runToTickBefore(pressed, ideal + jumpApexTicks());
     expect(before.events).toEqual([]);
     const s = step(before, []);
     expect(s.events).toHaveLength(1);
-    expect(s.events[0]).toMatchObject({ type: 'touch', playerId: 0, gesture: 'attack', tier: 'perfect' });
+    expect(s.events[0]).toMatchObject({ type: 'touch', playerId: 0, gesture: 'attack', quality: 1, tier: 'perfect' });
     expect(s.players[0]!.pending).toBeNull();
     expect(s.rally).toEqual({ touchingTeam: 0, touches: 3, lastToucherId: 0, firstToucherId: null });
     expect(landingPoint(s.ball.traj).z).toBeGreaterThan(0);
@@ -347,6 +423,38 @@ describe('attaque', () => {
     const pressed = step(s0, press(0));
     const { events } = run(pressed, jumpApexTicks());
     expect(touchesAndWhiffs(events)).toEqual([{ type: 'whiff', playerId: 0, gesture: 'attack' }]);
+    // Aucun instant idéal : le press de l'appui porte quatre champs null.
+    expect(pressed.events).toEqual([{
+      type: 'press', playerId: 0, gesture: 'attack', quality: null,
+      breakdown: { placement: null, timing: null, distance: null, deltaTicks: null },
+    }]);
+  });
+
+  it('appui trop tôt : press (timing null), puis whiff au sommet sans cause (le press suffit)', () => {
+    const s0 = attackState();
+    const early = idealPressTick(s0, 0, 'attack')! - TUNING.touch.timing.maxTicks - 5;
+    const pressed = step(runToTickBefore(s0, early), press(0));
+    expect(pressed.events).toHaveLength(1);
+    expect(pressed.events[0]).toMatchObject({ type: 'press', quality: null, breakdown: { timing: null } });
+    const { events } = run(pressed, jumpApexTicks());
+    const [whiff] = touchesAndWhiffs(events);
+    expect(whiff).toEqual({ type: 'whiff', playerId: 0, gesture: 'attack' });
+    expect(whiff).not.toHaveProperty('cause');
+  });
+
+  it('attaque bien évaluée dont le ballon est rejoué avant le sommet : whiff ballChanged', () => {
+    const s0 = attackState();
+    const ideal = idealPressTick(s0, 0, 'attack')!;
+    const pressed = step(runToTickBefore(s0, ideal), press(0));
+    expect(pressed.events[0]).toMatchObject({ type: 'press', quality: 1 });
+    // Un autre joueur rejoue le ballon une fois l'attaque lancée : nouvelle trajectoire après l'appui.
+    const next = step(pressed, []);
+    const replayed: GameState = {
+      ...next,
+      ball: { ...next.ball, traj: launchTo(next.ball.pos, { x: 0.5, y: R, z: -1 }, 2.0, next.tick) },
+    };
+    const { events } = run(replayed, jumpApexTicks());
+    expect(touchesAndWhiffs(events)).toEqual([{ type: 'whiff', playerId: 0, gesture: 'attack', cause: 'ballChanged' }]);
   });
 });
 
@@ -448,7 +556,9 @@ describe('attaque v2 : feinte au bouton (§ 6)', () => {
     const ideal = idealPressTick(s0, 0, 'attack')!;
     const pressed = step(runToTickBefore(s0, ideal), only(0, { tipPressed: true, jumpCharge: 1 }));
     const p = pressed.players[0]!;
-    expect(pressed.events).toEqual([]);
+    // La feinte au bouton est jugée comme une attaque : son press porte le geste `attack`.
+    expect(pressed.events).toHaveLength(1);
+    expect(pressed.events[0]).toMatchObject({ type: 'press', playerId: 0, gesture: 'attack', quality: 1 });
     expect(p.pending).toMatchObject({ gesture: 'attack', tip: true, resolveTick: ideal + 24, quality: 1 });
     expect(p.jumpHeight).toBe(0.8);
     const s = step(runToTickBefore(pressed, ideal + 24), []);
@@ -504,7 +614,9 @@ describe('attaque v2 : frappe pieds au sol (§ 7)', () => {
     const aimPoint = { x: -1, z: 5 };
     const s = step(runToTickBefore(s0, ideal), only(0, { groundHitPressed: true, aimPoint }));
     expect(s.tick).toBe(ideal);
-    expect(s.events).toEqual([{ type: 'touch', playerId: 0, gesture: 'groundHit', quality: 1, tier: 'perfect' }]);
+    expect(s.events.map((e) => e.type)).toEqual(['press', 'touch']);
+    expect(s.events[0]).toMatchObject({ type: 'press', playerId: 0, gesture: 'groundHit', quality: 1 });
+    expect(s.events[1]).toEqual({ type: 'touch', playerId: 0, gesture: 'groundHit', quality: 1, tier: 'perfect' });
     const p = s.players[0]!;
     expect(p.jumpStartTick).toBeNull();
     expect(p.pending).toBeNull();
@@ -522,7 +634,9 @@ describe('attaque v2 : frappe pieds au sol (§ 7)', () => {
     s0.players[0]!.pos.x += 3;
     const ideal = idealPressTick(s0, 0, 'groundHit')!;
     const s = step(runToTickBefore(s0, ideal), only(0, { groundHitPressed: true }));
-    expect(s.events).toEqual([{ type: 'whiff', playerId: 0, gesture: 'groundHit' }]);
+    expect(s.events.map((e) => e.type)).toEqual(['press', 'whiff']);
+    expect(s.events[0]).toMatchObject({ type: 'press', gesture: 'groundHit', quality: null, breakdown: { placement: null, timing: 1 } });
+    expect(s.events[1]).toEqual({ type: 'whiff', playerId: 0, gesture: 'groundHit' });
     expect(s.players[0]!.jumpStartTick).toBeNull();
     expect(s.players[0]!.lockedUntilTick).toBe(ideal + 18);
     expect(s.rally).toEqual({ touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null });
@@ -534,7 +648,7 @@ describe('attaque v2 : frappe pieds au sol (§ 7)', () => {
     const s = step(runToTickBefore(s0, ideal), only(0, { actionPressed: true, groundHitPressed: true }));
     expect(s.players[0]!.pending).toMatchObject({ gesture: 'attack', tip: false });
     expect(s.players[0]!.jumpStartTick).toBe(ideal);
-    expect(s.events).toEqual([]);
+    expect(s.events.map((e) => [e.type, e.type === 'press' ? e.gesture : null])).toEqual([['press', 'attack']]);
     expect(s.rally).toEqual({ touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null });
   });
 
@@ -543,7 +657,8 @@ describe('attaque v2 : frappe pieds au sol (§ 7)', () => {
     const ideal = idealPressTick(s0, 0, 'groundHit')!;
     const before = runToTickBefore(s0, ideal);
     const s = step(before, only(0, { groundHitPressed: true, divePressed: true }));
-    expect(s.events).toEqual([{ type: 'touch', playerId: 0, gesture: 'groundHit', quality: 1, tier: 'perfect' }]);
+    expect(touchesAndWhiffs(s.events)).toEqual([{ type: 'touch', playerId: 0, gesture: 'groundHit', quality: 1, tier: 'perfect' }]);
+    expect(s.events.some((e) => e.type === 'dive')).toBe(false);
     const p = s.players[0]!;
     expect(p.dive).toBeNull();
     expect(p.diveReadyTick).toBe(before.players[0]!.diveReadyTick);
@@ -554,7 +669,7 @@ describe('attaque v2 : frappe pieds au sol (§ 7)', () => {
     const ideal = idealPressTick(s0, 0, 'attack')!;
     const s = step(runToTickBefore(s0, ideal), only(0, { tipPressed: true, groundHitPressed: true }));
     expect(s.players[0]!.pending).toMatchObject({ gesture: 'attack', tip: true });
-    expect(s.events).toEqual([]);
+    expect(s.events.map((e) => [e.type, e.type === 'press' ? e.gesture : null])).toEqual([['press', 'attack']]);
   });
 });
 
@@ -619,6 +734,44 @@ describe('contre', () => {
     s0.players[0]!.pos.x = 2;
     const { events } = runUntil(s0, (x) => x.phase !== 'rally', 200);
     expect(events.filter((e) => e.type === 'touch')).toEqual([]);
+  });
+
+  it('contre sans interception : whiff block / blockMissed au tick resolveTick, une seule fois', () => {
+    const s0 = blockState(1);
+    s0.players[0]!.pos.x = 2;
+    const { resolveTick } = s0.players[0]!.pending!;
+    const { state: s, events } = runUntil(s0, (x) => x.events.some((e) => e.type === 'whiff'), 200);
+    expect(s.tick).toBe(resolveTick);
+    expect(s.events).toEqual([{ type: 'whiff', playerId: 0, gesture: 'block', cause: 'blockMissed' }]);
+    expect(s.players[0]!.pending).toBeNull();
+    expect(events.filter((e) => e.type === 'whiff')).toHaveLength(1);
+  });
+
+  it('contre intercepté : aucun whiff, ni à l interception ni à la fin du saut', () => {
+    const { events } = run(blockState(1), 2 * jumpApexTicks() + 5);
+    expect(events.filter((e) => e.type === 'touch')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'whiff')).toEqual([]);
+  });
+
+  it('appui de contre : press au départ du saut (placement 1, distance 0), le résultat vient plus tard', () => {
+    // Équipe 1 à 2 touches : le joueur 3, près du filet, va attaquer le ballon haut du joueur 0 contreur.
+    const traj = launchTo({ x: -2, y: 0.8, z: 5 }, { x: 0.5, y: R, z: 1 }, 2.0, 0);
+    const s0 = rallyState(
+      traj,
+      { playerId: 2, team: 1, gesture: 'set', tick: 0 },
+      { touchingTeam: 1, touches: 2, lastToucherId: 2, firstToucherId: 2 },
+    );
+    s0.players[3]!.pos = { x: 0.5, y: 0, z: 1 };
+    s0.players[0]!.pos = { x: 0.5, y: 0, z: -1 };
+    expect(gestureFor(s0, 0, press(0)[0]!)).toBe('block');
+    const ideal = idealPressTick(s0, 0, 'block')!;
+    const s = step(runToTickBefore(s0, ideal), press(0));
+    expect(s.tick).toBe(ideal);
+    expect(s.events).toEqual([{
+      type: 'press', playerId: 0, gesture: 'block', quality: 1,
+      breakdown: { placement: 1, timing: 1, distance: 0, deltaTicks: 0 },
+    }]);
+    expect(s.players[0]!.pending).toMatchObject({ gesture: 'block', quality: 1 });
   });
 });
 

@@ -6,7 +6,7 @@ import { canAct, jumpApexTicks, jumpHeightFor } from './player';
 import { rngInDisc, rngRange } from './rng';
 import { TUNING } from './tuning';
 import type {
-  Command, GameState, Gesture, PlayerState, QualityTier, TeamId, Vec2, Vec3,
+  Command, GameState, Gesture, PlayerState, PressBreakdown, QualityTier, TeamId, Vec2, Vec3,
 } from './types';
 
 const T = TUNING.touch;
@@ -37,7 +37,8 @@ const GROUND_HIT_DEFAULT_DEPTH = 5;  // frappe au sol sans point visé : centre 
 
 export type TouchTarget = { target: Vec3; flightTime: number };
 export type AimedTarget = TouchTarget & { isTip: boolean };
-export type PressEvaluation = { quality: number; placement: number; timing: number };
+/** Jugement d'un appui : `quality` vaut null quand le geste est raté, `breakdown` dit pourquoi. */
+export type PressEvaluation = { quality: number | null; breakdown: PressBreakdown };
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(Math.max(v, min), max);
@@ -274,29 +275,32 @@ export function pressDistance(
 }
 
 /**
- * Évalue un appui au tick courant. null = raté (hors portée ou hors fenêtre). `charge` : hauteur du saut
- * d'attaque (jumpHeightFor), ignorée par les autres gestes.
+ * Évalue un appui au tick courant. `quality` vaut null si le geste est raté (hors portée ou hors fenêtre) ;
+ * `breakdown` donne le détail dans tous les cas (spec 3v3 et finitions § 5.2, Ruling 4) : les quatre champs
+ * valent null si le joueur est inconnu ou si le ballon n'atteint jamais la hauteur de contact. `charge` :
+ * hauteur du saut d'attaque (jumpHeightFor), ignorée par les autres gestes.
  */
 export function evaluatePress(
   state: GameState, playerId: number, gesture: Gesture, charge: number = DEFAULT_CHARGE,
-): PressEvaluation | null {
+): PressEvaluation {
   const player = findPlayer(state, playerId);
   const ideal = idealPressTick(state, playerId, gesture, charge);
-  if (!player || ideal === null) return null;
-  const delta = state.tick - ideal;
+  if (!player || ideal === null) {
+    return { quality: null, breakdown: { placement: null, timing: null, distance: null, deltaTicks: null } };
+  }
+  const deltaTicks = state.tick - ideal;
 
   if (gesture === 'serve' || gesture === 'block') {
     // Contre : le placement est vérifié à l'interception (simulation).
-    const timing = gesture === 'serve' ? timingScore(delta) : blockSyncScore(delta);
-    return timing === null ? null : { quality: timing, placement: 1, timing };
+    const timing = gesture === 'serve' ? timingScore(deltaTicks) : blockSyncScore(deltaTicks);
+    return { quality: timing, breakdown: { placement: 1, timing, distance: 0, deltaTicks } };
   }
 
   const distance = pressDistance(state, playerId, gesture, charge);
-  if (distance === null) return null;
-  const placement = placementScore(distance);
-  const timing = timingScore(delta);
-  if (placement === null || timing === null) return null;
-  return { quality: placement * timing, placement, timing };
+  const placement = distance === null ? null : placementScore(distance);
+  const timing = timingScore(deltaTicks);
+  const quality = placement !== null && timing !== null ? placement * timing : null;
+  return { quality, breakdown: { placement, timing, distance, deltaTicks } };
 }
 
 /**

@@ -324,10 +324,10 @@ describe('explainPress', () => {
     const c = contactPoint(reception, HUMAN, 'reception')!;
     const off = moved(reception, HUMAN, { x: c.x, z: c.z - 0.9 });
     const tick = ideal + 4;
-    const ev = evaluatePress(atTick(off, tick), HUMAN, 'reception')!;
+    const ev = evaluatePress(atTick(off, tick), HUMAN, 'reception');
     const e = explainPress(off, HUMAN, 'reception', tick);
-    expect(e.placement).toBeCloseTo(ev.placement);
-    expect(e.timing).toBeCloseTo(ev.timing);
+    expect(e.placement).toBeCloseTo(ev.breakdown.placement!);
+    expect(e.timing).toBeCloseTo(ev.breakdown.timing!);
   });
 
   it("attaque : la distance part de la position projetée au sommet du saut", () => {
@@ -342,7 +342,7 @@ describe('explainPress', () => {
     const lead = jumpApexTicks() / TUNING.tickRate;
     expect(explainPress(running, HUMAN, 'attack', t).distance).toBeCloseTo(TUNING.player.maxSpeed * lead);
     const ev = evaluatePress(atTick(running, t), HUMAN, 'attack');
-    expect(explainPress(running, HUMAN, 'attack', t).placement === null).toBe(ev === null);
+    expect(explainPress(running, HUMAN, 'attack', t).placement === null).toBe(ev.quality === null);
   });
 
   it('service : distance 0, timing sur le lancer', () => {
@@ -396,9 +396,9 @@ describe('explainPress', () => {
       for (const dt of [-3, 0, 5]) {
         const ev = evaluatePress(atTick(state, ideal + dt), HUMAN, gesture);
         const ex = explainPress(state, HUMAN, gesture, ideal + dt);
-        expect(ev).not.toBeNull();
-        expect(ex.placement).toBeCloseTo(ev!.placement);
-        expect(ex.timing).toBeCloseTo(ev!.timing);
+        expect(ev.quality).not.toBeNull();
+        expect(ex.placement).toBeCloseTo(ev.breakdown.placement!);
+        expect(ex.timing).toBeCloseTo(ev.breakdown.timing!);
       }
     }
   });

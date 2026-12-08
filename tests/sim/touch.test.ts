@@ -285,6 +285,8 @@ describe('idealPressTick et contactPoint', () => {
 });
 
 describe('evaluatePress', () => {
+  const { maxTicks } = TUNING.touch.timing;
+
   function atContact(): GameState {
     const s0 = makeState();
     const ideal = idealPressTick(s0, 0, 'reception')!;
@@ -294,26 +296,57 @@ describe('evaluatePress', () => {
     return s;
   }
 
-  it('sous le point de contact et au tick idéal : qualité 1', () => {
-    expect(evaluatePress(atContact(), 0, 'reception')).toEqual({ quality: 1, placement: 1, timing: 1 });
+  it('sous le point de contact et au tick idéal : qualité 1, détail complet', () => {
+    const r = evaluatePress(atContact(), 0, 'reception');
+    expect(r.quality).toBe(1);
+    expect(r.breakdown.placement).toBe(1);
+    expect(r.breakdown.timing).toBe(1);
+    expect(r.breakdown.distance).toBeCloseTo(0, 9);
+    expect(r.breakdown.deltaTicks).toBe(0);
   });
 
-  it('décalé de 2 m : null', () => {
+  it('décalé de 2 m : quality null, placement null, distance connue', () => {
     const s = atContact();
     s.players[0]!.pos.x += 2;
-    expect(evaluatePress(s, 0, 'reception')).toBeNull();
+    const r = evaluatePress(s, 0, 'reception');
+    expect(r.quality).toBeNull();
+    expect(r.breakdown.placement).toBeNull();
+    expect(r.breakdown.timing).toBe(1);
+    expect(r.breakdown.distance).toBeCloseTo(2, 9);
+    expect(r.breakdown.deltaTicks).toBe(0);
   });
 
   it('en retard (au-delà de la zone parfaite) : qualité dégradée', () => {
-    const { perfectTicks, maxTicks } = TUNING.touch.timing;
+    const { perfectTicks } = TUNING.touch.timing;
     const delay = perfectTicks + 3;
     const s = atContact();
     const late = makeState({ tick: s.tick + delay });
     late.players[0]!.pos = { ...s.players[0]!.pos };
-    const r = evaluatePress(late, 0, 'reception')!;
-    expect(r.timing).toBeCloseTo(1 - 3 / (maxTicks - perfectTicks), 9);
-    expect(r.quality).toBeCloseTo(r.placement * r.timing, 12);
-    expect(evaluatePress(makeState({ tick: s.tick + maxTicks + 1 }), 0, 'reception')).toBeNull();
+    const r = evaluatePress(late, 0, 'reception');
+    expect(r.breakdown.timing).toBeCloseTo(1 - 3 / (maxTicks - perfectTicks), 9);
+    expect(r.breakdown.deltaTicks).toBe(delay);
+    expect(r.quality).toBeCloseTo(r.breakdown.placement! * r.breakdown.timing!, 12);
+  });
+
+  it('en retard de maxTicks + 1 : timing null, deltaTicks positif', () => {
+    const s = atContact();
+    const late = makeState({ tick: s.tick + maxTicks + 1 });
+    late.players[0]!.pos = { ...s.players[0]!.pos };
+    const r = evaluatePress(late, 0, 'reception');
+    expect(r.quality).toBeNull();
+    expect(r.breakdown.timing).toBeNull();
+    expect(r.breakdown.deltaTicks).toBe(maxTicks + 1);
+    expect(r.breakdown.placement).toBe(1);
+  });
+
+  it('maxTicks + 1 trop tôt : timing null, deltaTicks négatif', () => {
+    const s = atContact();
+    const early = makeState({ tick: s.tick - (maxTicks + 1) });
+    early.players[0]!.pos = { ...s.players[0]!.pos };
+    const r = evaluatePress(early, 0, 'reception');
+    expect(r.quality).toBeNull();
+    expect(r.breakdown.timing).toBeNull();
+    expect(r.breakdown.deltaTicks).toBe(-(maxTicks + 1));
   });
 
   it('attaque : la position est projetée au sommet du saut', () => {
@@ -325,16 +358,42 @@ describe('evaluatePress', () => {
     const vx = 1.5;
     s.players[1]!.vel = { x: vx, z: 0 };
     s.players[1]!.pos = { x: cp.x - (vx * jumpApexTicks()) / 60, y: 0, z: cp.z };
-    expect(evaluatePress(s, 1, 'attack')?.quality).toBeCloseTo(1, 9);
+    expect(evaluatePress(s, 1, 'attack').quality).toBeCloseTo(1, 9);
     s.players[1]!.vel = { x: 0, z: 0 };
-    expect(evaluatePress(s, 1, 'attack')?.placement).toBeLessThan(1);
+    expect(evaluatePress(s, 1, 'attack').breakdown.placement).toBeLessThan(1);
   });
 
-  it('service : placement toujours 1', () => {
+  it('service : placement 1 et distance 0 quoi que fasse le joueur', () => {
     const s = serveState(true);
     s.tick = idealPressTick(s, 0, 'serve')!;
     s.players[0]!.pos = { x: 3, y: 0, z: -9 };
-    expect(evaluatePress(s, 0, 'serve')).toEqual({ quality: 1, placement: 1, timing: 1 });
+    expect(evaluatePress(s, 0, 'serve')).toEqual({
+      quality: 1, breakdown: { placement: 1, timing: 1, distance: 0, deltaTicks: 0 },
+    });
+  });
+
+  it('service hors fenêtre : quality null, placement 1, timing null', () => {
+    const s = serveState(true);
+    s.tick = idealPressTick(s, 0, 'serve')! - (maxTicks + 1);
+    expect(evaluatePress(s, 0, 'serve')).toEqual({
+      quality: null, breakdown: { placement: 1, timing: null, distance: 0, deltaTicks: -(maxTicks + 1) },
+    });
+  });
+
+  it('joueur inconnu : les quatre champs null', () => {
+    expect(evaluatePress(atContact(), 99, 'reception')).toEqual({
+      quality: null, breakdown: { placement: null, timing: null, distance: null, deltaTicks: null },
+    });
+  });
+
+  it('ballon qui ne redescend jamais à la hauteur de contact : les quatre champs null', () => {
+    const lowish = launchTo({ x: -2, y: 0.8, z: -5 }, { x: 0.5, y: R, z: -1 }, 1.5, 0);
+    const s = afterReception(lowish, 2);
+    s.tick = 0;
+    expect(idealPressTick(s, 1, 'attack', 1)).toBeNull();
+    expect(evaluatePress(s, 1, 'attack', 1)).toEqual({
+      quality: null, breakdown: { placement: null, timing: null, distance: null, deltaTicks: null },
+    });
   });
 });
 
@@ -543,7 +602,7 @@ describe('attaque chargée (Attaque v2 § 5.2)', () => {
     s.players[1]!.vel = { x: vx, z: 0 };
     s.players[1]!.pos = { x: cp.x - (vx * 28) / 60, y: 0, z: cp.z };
     expect(pressPosition(s, 1, 'attack', 1)!.x).toBeCloseTo(cp.x, 9);
-    expect(evaluatePress(s, 1, 'attack', 1)?.quality).toBeCloseTo(1, 9);
+    expect(evaluatePress(s, 1, 'attack', 1).quality).toBeCloseTo(1, 9);
   });
 
   it('ballon dont le sommet est sous 3,3 m : null à charge 1, possible à charge 0,5', () => {
@@ -555,7 +614,7 @@ describe('attaque chargée (Attaque v2 § 5.2)', () => {
     s.tick = 0;
     expect(idealPressTick(s, 1, 'attack', 1)).toBeNull();
     expect(contactPoint(s, 1, 'attack', 1)).toBeNull();
-    expect(evaluatePress(s, 1, 'attack', 1)).toBeNull();
+    expect(evaluatePress(s, 1, 'attack', 1).quality).toBeNull();
     expect(idealPressTick(s, 1, 'attack')).not.toBeNull();
   });
 
