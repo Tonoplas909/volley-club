@@ -747,6 +747,28 @@ describe('contre', () => {
     expect(events.filter((e) => e.type === 'whiff')).toHaveLength(1);
   });
 
+  it('deux contreurs de la même équipe : l un intercepte, l autre ne reçoit pas de whiff blockMissed', () => {
+    const s0 = blockState(1);
+    // Le joueur 1 (même équipe) saute lui aussi, au même moment, un peu plus loin du point de passage.
+    const p0 = s0.players[0]!;
+    const p1 = s0.players[1]!;
+    p1.pos = { x: 0.6, y: 0, z: -0.5 };
+    p1.jumpStartTick = p0.jumpStartTick;
+    p1.lockedUntilTick = p0.lockedUntilTick;
+    p1.pending = { ...p0.pending! };
+    const { resolveTick } = p1.pending!;
+
+    const { state: s, events } = run(s0, resolveTick - s0.tick + 2);
+    expect(s.tick).toBeGreaterThan(resolveTick);
+    const touches = events.filter((e) => e.type === 'touch');
+    expect(touches).toHaveLength(1);
+    expect(touches[0]).toMatchObject({ playerId: 0, gesture: 'block' });
+    expect(s.ball.lastTouch).toMatchObject({ playerId: 0, team: 0, gesture: 'block' });
+    // Le contre du coéquipier a réussi : pas de « contre manqué », et la pending du second est bien effacée.
+    expect(events.filter((e) => e.type === 'whiff')).toEqual([]);
+    expect(s.players[1]!.pending).toBeNull();
+  });
+
   it('contre intercepté : aucun whiff, ni à l interception ni à la fin du saut', () => {
     const { events } = run(blockState(1), 2 * jumpApexTicks() + 5);
     expect(events.filter((e) => e.type === 'touch')).toHaveLength(1);

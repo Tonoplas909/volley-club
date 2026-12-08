@@ -22,7 +22,7 @@ Les commandes sont les mêmes sous Windows (PowerShell), macOS et Linux.
 ### Vérifier le code (facultatif)
 
 ```bash
-npm test            # 770 tests, dont les matchs IA contre IA (environ 25 s)
+npm test            # 778 tests, dont les matchs IA contre IA (environ 25 s)
 npm run typecheck
 ```
 

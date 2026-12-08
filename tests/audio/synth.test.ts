@@ -481,6 +481,32 @@ describe('createSynth : volume, coupure et pause', () => {
     expect(h.ctx.startedSources.length).toBeGreaterThan(0);
   });
 
+  it('play() ne programme rien tant que le contexte n\'est pas en marche (reprise refusée), puis joue à nouveau', () => {
+    const h = harness();
+    h.ctx.state = 'suspended';
+    // Le navigateur refuse la reprise : la promesse aboutit, mais l'état reste « suspended » (horloge figée).
+    h.ctx.resume = () => {
+      h.ctx.resumeCalls += 1;
+      return Promise.resolve();
+    };
+    const synth = createSynth(h.make);
+    synth.unlock();
+    expect(h.ctx.resumeCalls).toBeGreaterThan(0);
+    expect(h.ctx.state).toBe('suspended');
+    synth.play(EVERY_CUE);
+    expect(h.ctx.sources).toHaveLength(0);
+    expect(h.ctx.startedSources).toHaveLength(0);
+
+    // Même chose pour l'état « interrupted » de Safari.
+    (h.ctx as { state: string }).state = 'interrupted';
+    synth.play(EVERY_CUE);
+    expect(h.ctx.sources).toHaveLength(0);
+
+    h.ctx.state = 'running';
+    synth.play([cue('bump')]);
+    expect(h.ctx.startedSources.length).toBeGreaterThan(0);
+  });
+
   it('un contexte créé en pause reste suspendu jusqu\'à la sortie de pause', () => {
     const h = harness();
     const synth = createSynth(h.make);

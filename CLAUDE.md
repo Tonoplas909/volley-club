@@ -76,8 +76,8 @@ Plan : `docs/superpowers/plans/2026-12-07-volley-club-3v3-finitions.md`. Spec : 
 | 3 Frame et carte du geste | sonnet | ✅ fait |
 | 4 Sons : `soundsFor` et moteur Web Audio | sonnet | ✅ fait |
 | 5 Réglages enregistrés, menu et branchement dans `main.ts` | sonnet | ✅ fait |
-| 6 Build sans avertissement, Node, CI et documentation | haiku | à faire |
-| — | Revue finale de la branche | **opus** | à faire |
+| 6 Build sans avertissement, Node, CI et documentation | haiku | ✅ fait |
+| Revue finale de la branche | **opus** | ✅ fait |
 
 ### Préparer les fiches de tâche
 

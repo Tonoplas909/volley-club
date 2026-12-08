@@ -10,6 +10,7 @@ import { createInitialState } from './sim/simulation';
 import type { MatchConfig, TeamId } from './sim/types';
 import { createHud } from './ui/hud';
 import { createImpactFlash } from './ui/impactFlash';
+import { isMuteKey } from './ui/keys';
 import { createMenu } from './ui/menu';
 import { loadSettings, saveSettings, type Settings } from './ui/settings';
 import './ui/styles.css';
@@ -178,10 +179,12 @@ function start(canvas: HTMLCanvasElement, ui: HTMLElement): void {
     if (session && GAME_KEYS.has(event.code)) event.preventDefault();
   });
   // Touche M : coupe ou rétablit le son à tout moment (menu, match, pause, fin de match). `preventDefault` évite
-  // qu'une liste du menu qui a le focus saute sur l'option « Match … » (recherche par la première lettre).
+  // qu'une liste du menu qui a le focus saute sur l'option « Match … » (recherche par la première lettre) ;
+  // il passe avant le test de répétition, sinon une touche maintenue enfoncée ferait sauter la liste.
   window.addEventListener('keydown', (event) => {
-    if (event.code !== 'KeyM' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!isMuteKey(event)) return;
     event.preventDefault();
+    if (event.repeat) return;
     const muted = !settings.muted;
     setAudio(settings.volume, muted);
     menu.setMuted(muted);

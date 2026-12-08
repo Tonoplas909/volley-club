@@ -215,9 +215,14 @@ function actPlayer(s: GameState, index: number, cmdOf: CommandOf): void {
   const cmd = cmdOf(prev.id);
   const p = advancePlayer(prev, clampNorm(cmd.move), s.tick); // glissade si un plongeon est en cours
   if (p.pending?.gesture === 'block' && s.tick >= p.pending.resolveTick) {
-    // Saut terminé sans interception (tryBlock efface la pending quand il intercepte) : contre manqué.
+    // Saut terminé sans interception (tryBlock efface la pending quand il intercepte) : contre manqué,
+    // sauf si un coéquipier a contré ce ballon pendant ce saut (tryBlock n'efface que la pending de celui qui
+    // intercepte) : le contre de l'équipe a réussi, l'autre contreur n'a rien à se reprocher.
+    const { pressTick } = p.pending;
     p.pending = null;
-    s.events.push({ type: 'whiff', playerId: p.id, gesture: 'block', cause: 'blockMissed' });
+    const last = s.ball.lastTouch;
+    const teammateBlocked = last !== null && last.gesture === 'block' && last.team === p.team && last.tick >= pressTick;
+    if (!teammateBlocked) s.events.push({ type: 'whiff', playerId: p.id, gesture: 'block', cause: 'blockMissed' });
   }
   s.players[index] = p;
 

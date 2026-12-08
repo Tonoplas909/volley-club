@@ -1,7 +1,7 @@
 # Volley Club — documentation technique (V1, V1.1 et 3 contre 3 avec finitions)
 
 ## Vue d'ensemble
-Beach-volley 3D dans le navigateur (TypeScript strict, Vite 8, Three.js, Vitest 5). 770 tests (31 fichiers), typecheck, build et CI verts. Node `≥ 22.12` (`engines` dans `package.json`, `.nvmrc` à 22).
+Beach-volley 3D dans le navigateur (TypeScript strict, Vite 8, Three.js, Vitest 5). 778 tests (32 fichiers), typecheck et build passent en local ; la CI lance typecheck, tests et build à chaque push et pull request. Node `≥ 22.12` (`engines` dans `package.json`, `.nvmrc` à 22).
 La simulation est pure et déterministe ; le rendu, l'interface, les effets d'impact et les sons la consomment.
 
 ## Architecture
@@ -26,10 +26,10 @@ La simulation est pure et déterministe ; le rendu, l'interface, les effets d'im
   - IA recalée : 64 % de séquences complètes, qualité moyenne 0,70 / 0,84 / 0,94 (facile / normal / difficile), difficile bat facile 5/5 ;
   - style : cartoon, police Fredoka (OFL) dans `public/fonts/`.
 - **3 contre 3 et finitions** (`docs/superpowers/specs/2026-12-07-volley-club-3v3-finitions-design.md`) :
-  - **mode 3 contre 3** : `RallyState.firstToucherId` (premier toucheur de l'équipe, pour la règle des trois touches) ; rôles d'équipe à N joueurs dans `src/sim/ai/decisions.ts` ; postes de défense `TUNING.ai.defenseSlots` (réglages des postes en situation de défense, sans effet en 2 contre 2) ; l'humain receveur garde sa charge d'attaque pendant toute la troisième touche ;
+  - **mode 3 contre 3** : `RallyState.firstToucherId` (premier toucheur de l'équipe : il sert aux rôles à trois, à la cible de la passe et au choix de l'attaquant adverse, pas à la règle des trois touches) ; rôles d'équipe à N joueurs dans `src/sim/ai/decisions.ts` ; postes de défense `TUNING.ai.defenseSlots` (réglages des postes en situation de défense, sans effet en 2 contre 2) ; l'humain receveur garde sa charge d'attaque pendant toute la troisième touche ;
   - **carte du geste calculée par la simulation** : la simulation émet un événement `press` (type `GameEvent`) au tick de l'appui, avec son détail `PressBreakdown` (placement, timing, distance, écart en ticks). La carte est construite à partir de cet événement : elle n'estime plus la position après coup, et `explainPress` a disparu. Un `whiff` porte une cause (`WhiffCause` : `ballChanged` ou `blockMissed`) ; une touche notée sous 0,3 affiche toujours un indice. L'horloge de la carte est le temps de jeu (`Session.gameTime`), qui n'avance pas en pause ;
   - **sons synthétisés** : `src/audio/` (voir l'architecture). Le son est coupé ou rétabli avec la touche M à tout moment (menu, match, pause, fin de match) ; `preventDefault` empêche une liste du menu qui a le focus de changer de sélection ;
-  - **réglages enregistrés** : `src/ui/settings.ts`, clé `volley-club:settings:v1` dans `localStorage`. Les réglages sont lus au démarrage et écrits à chaque changement. Un JSON corrompu ou un champ invalide reprend la valeur par défaut de ce champ ; un stockage absent ou qui lève (navigation privée, quota plein) laisse le jeu démarrer avec les défauts, sans exception ;
+  - **réglages enregistrés** : `src/ui/settings.ts`, clé `volley-club:settings:v1` dans `localStorage`. Les réglages sont lus au démarrage. Les options du menu sont enregistrées au clic sur « Jouer » ; seuls le volume et la coupure du son le sont immédiatement, à chaque changement. Un JSON corrompu ou un champ invalide reprend la valeur par défaut de ce champ ; un stockage absent ou qui lève (navigation privée, quota plein) laisse le jeu démarrer avec les défauts, sans exception ;
   - **build et CI** : `base: './'` (hébergement dans un sous-dossier) ; `three` dans son propre chunk via `build.rolldownOptions.output.codeSplitting` (option non dépréciée de Vite 8, qui utilise Rolldown) ; `chunkSizeWarningLimit` à 600 ko, car le chunk `three` mesure environ 545 ko minifiés ; le build ne produit aucun avertissement. `.github/workflows/ci.yml` lance `npm ci`, `npm run typecheck`, `npm test` et `npm run build` sur chaque push et pull request, avec Node 22.
 - Le journal `docs/superpowers/progress/` détaille décisions (Ruling) et mineures.
 

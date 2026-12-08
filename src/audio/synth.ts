@@ -432,7 +432,9 @@ export function createSynth(makeContext: () => AudioContext | null = defaultCont
     play(cues: readonly SoundCue[]): void {
       try {
         const g = current();
-        if (g === null || muted || paused) return;
+        // Contexte pas encore « running » (reprise refusée ou en cours, état « interrupted ») : `currentTime` est
+        // figé, les sons seraient tous programmés au même instant puis joués en rafale à la reprise.
+        if (g === null || muted || paused || g.ctx.state !== 'running') return;
         for (const cue of cues) {
           try {
             playCue(g, cue);
