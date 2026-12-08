@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { aimPointFromView, initialView, NO_LOOK, screenToWorld, type LookInput } from '../src/camera/view';
-import { advanceFrame, forwardAim, newSession, type Session } from '../src/frame';
+import {
+  advanceFrame, DIVE_BREAKDOWN, forwardAim, NEUTRAL_FX, newSession, type FrameOutput, type Session,
+} from '../src/frame';
 import type { InputFrame } from '../src/input/input';
 import { MAX_FRAME_DT, STEP_DT } from '../src/loop';
 import { launchTo, positionAt, secondsSince } from '../src/sim/ball';
@@ -8,13 +10,15 @@ import { currentServerId } from '../src/sim/court';
 import { createInitialState, NEUTRAL_COMMAND, step } from '../src/sim/simulation';
 import { jumpHeightFor } from '../src/sim/player';
 import {
-  attackContactHeight, attackFlightTime, contactPoint, gestureFor, idealPressTick, netClearingDepth,
+  attackContactHeight, attackFlightTime, contactPoint, evaluatePress, gestureFor, idealPressTick, netClearingDepth,
 } from '../src/sim/touch';
 import { TUNING } from '../src/sim/tuning';
-import type { Command, GameEvent, GameState, MatchConfig, Vec2 } from '../src/sim/types';
+import type {
+  Command, GameEvent, GameState, Gesture, MatchConfig, MatchPhase, PressBreakdown, Vec2,
+} from '../src/sim/types';
 import { applyMagnetism } from '../src/ui/assist';
-import { explainPress, humansBallGesture } from '../src/ui/overlay';
-import { missReasonText } from '../src/ui/texts';
+import { humansBallGesture } from '../src/ui/overlay';
+import { hintText, missReasonText, pressCauseText } from '../src/ui/texts';
 
 // step enveloppé (appelle l'original) pour relever les commandes que frame.ts lui transmet.
 vi.mock('../src/sim/simulation', async (importOriginal) => {
@@ -67,6 +71,93 @@ function toss(s: Session, now: number): number {
   advanceFrame(s, press(), STEP_DT * 1.5, now + STEP_DT * 1.5);
   expect(s.curr.ball.mode).toBe('flying');
   return now + STEP_DT * 1.5;
+}
+
+const R = TUNING.ball.radius;
+
+/**
+ * Échange en cours : passe du coéquipier (3e touche à venir, ballon de l'humain), humain immobile
+ * sous le point de frappe. `flight` : durée du vol de la passe (s), pour garder l'attaque attendue longtemps.
+ */
+function attackSession(flight = 3.5, tick = 10): Session {
+  const s = newSession(config(1), { magnet: false, reducedMotion: false });
+  const traj = launchTo({ x: 1, y: 2, z: -3 }, { x: -1, y: R, z: -1 }, flight, 0);
+  const base: GameState = {
+    ...s.curr, tick, phase: 'rally', phaseStartTick: 0,
+    ball: {
+      mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, tick)),
+      lastTouch: { playerId: 1, team: 0, gesture: 'set', tick: 0 },
+    },
+    rally: { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null },
+    events: [],
+  };
+  const hit = contactPoint(base, HUMAN, 'attack')!;
+  const placed: GameState = {
+    ...base,
+    players: base.players.map((p) => (p.id === HUMAN
+      ? { ...p, pos: { x: hit.x, y: 0, z: hit.z }, vel: { x: 0, z: 0 } }
+      : p)),
+  };
+  s.curr = placed;
+  s.prev = placed;
+  expect(humansBallGesture(placed, HUMAN, NEUTRAL_COMMAND)).toBe('attack');
+  return s;
+}
+
+/** Échange en cours : attaque adverse qui descend sur l'humain (réception attendue). */
+function receptionSession(): Session {
+  const s = newSession(config(1), { magnet: false, reducedMotion: false });
+  const traj = launchTo({ x: 1, y: 3, z: 1 }, { x: -2, y: R, z: -5 }, 1.2, 0);
+  const base: GameState = {
+    ...s.curr, tick: 10, phase: 'rally', phaseStartTick: 0,
+    ball: {
+      mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 10)),
+      lastTouch: { playerId: 3, team: 1, gesture: 'attack', tick: 0 },
+    },
+    rally: { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null },
+    events: [],
+  };
+  const contact = contactPoint(base, HUMAN, 'reception')!;
+  const placed: GameState = {
+    ...base,
+    players: base.players.map((p) => (p.id === HUMAN
+      ? { ...p, pos: { x: contact.x, y: 0, z: contact.z - 1 }, vel: { x: 0, z: 0 } }
+      : p)),
+  };
+  s.curr = placed;
+  s.prev = placed;
+  expect(humansBallGesture(placed, HUMAN, NEUTRAL_COMMAND)).toBe('reception');
+  return s;
+}
+
+/**
+ * Échange en cours : le coéquipier adverse a joué sa 2e touche, le joueur 3 va attaquer, l'humain attend au
+ * filet (contre attendu). Les IA sont inertes : personne n'attaque, le ballon retombe dans le camp adverse.
+ */
+function blockSession(): Session {
+  const s = newSession(config(1), { magnet: false, reducedMotion: false });
+  s.brains = s.brains.map(() => null);
+  const traj = launchTo({ x: -2, y: 0.8, z: 5 }, { x: 0.5, y: R, z: 1 }, 2.0, 0);
+  const base: GameState = {
+    ...s.curr, tick: 10, phase: 'rally', phaseStartTick: 0,
+    ball: {
+      mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 10)),
+      lastTouch: { playerId: 2, team: 1, gesture: 'set', tick: 0 },
+    },
+    rally: { touchingTeam: 1, touches: 2, lastToucherId: 2, firstToucherId: 2 },
+    events: [],
+  };
+  const placed: GameState = {
+    ...base,
+    players: base.players.map((p) => {
+      if (p.id === HUMAN) return { ...p, pos: { x: 0.5, y: 0, z: -1 }, vel: { x: 0, z: 0 } };
+      return p.id === 3 ? { ...p, pos: { x: 0.5, y: 0, z: 1 }, vel: { x: 0, z: 0 } } : p;
+    }),
+  };
+  s.curr = placed;
+  s.prev = placed;
+  expect(gestureFor(placed, HUMAN, { ...NEUTRAL_COMMAND, actionPressed: true })).toBe('block');
+  return s;
 }
 
 const attackTouch: GameEvent = { type: 'touch', playerId: 3, gesture: 'attack', quality: 0.5, tier: 'good' };
@@ -284,8 +375,11 @@ describe('advanceFrame : lastPress', () => {
     const last = out.hud.lastPress;
     expect(last).not.toBeNull();
     expect(last!.tier).toBe('miss');
-    expect(missReasonText(last!.explanation)).toBe('Trop tôt');
-    expect(last!.at).toBe(now);
+    expect(last!.whiff).toBe(true);
+    expect(last!.whiffCause).toBeNull();
+    expect(missReasonText(last!.breakdown, last!.whiffCause)).toBe('Trop tôt');
+    expect(last!.at).toBe(s.gameTime);
+    expect(out.hud.now).toBe(s.gameTime);
   });
 
   it('le geste attendu du service passe de « lancer » à « frapper »', () => {
@@ -357,6 +451,8 @@ describe('advanceFrame : plongeon (carte du geste, jauge, invitation)', () => {
     const last = out.hud.lastPress;
     expect(last).not.toBeNull();
     expect(last!.dive).toBe(true);
+    expect(last!.whiff).toBe(false);
+    expect(last!.breakdown).toEqual(DIVE_BREAKDOWN);
     expect(last!.tier).not.toBe('miss');
     expect(out.hud.diveHint).toBe(false); // plongeon en cours : plus d'invitation
     expect(out.hud.diveReadiness).toBeLessThan(1);
@@ -367,6 +463,9 @@ describe('advanceFrame : plongeon (carte du geste, jauge, invitation)', () => {
     const last = out.hud.lastPress;
     expect(last).not.toBeNull();
     expect(last!.dive).toBe(true);
+    expect(last!.whiff).toBe(true);
+    expect(last!.whiffCause).toBeNull();
+    expect(last!.breakdown).toEqual(DIVE_BREAKDOWN);
     expect(last!.tier).toBe('miss');
   });
 
@@ -601,61 +700,6 @@ describe('advanceFrame : charge du saut d’attaque (spec Attaque v2 § 5.1)', (
     input(command, { actionHeld: true, ...extra });
   const pressHeld = (): InputFrame => held({ actionPressed: true });
 
-  /**
-   * Échange en cours : passe du coéquipier (3e touche à venir, ballon de l'humain), humain immobile
-   * sous le point de frappe. `flight` : durée du vol de la passe (s), pour garder l'attaque attendue longtemps.
-   */
-  function attackSession(flight = 3.5, tick = 10): Session {
-    const s = newSession(config(1), { magnet: false, reducedMotion: false });
-    const traj = launchTo({ x: 1, y: 2, z: -3 }, { x: -1, y: R, z: -1 }, flight, 0);
-    const base: GameState = {
-      ...s.curr, tick, phase: 'rally', phaseStartTick: 0,
-      ball: {
-        mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, tick)),
-        lastTouch: { playerId: 1, team: 0, gesture: 'set', tick: 0 },
-      },
-      rally: { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null },
-      events: [],
-    };
-    const hit = contactPoint(base, HUMAN, 'attack')!;
-    const placed: GameState = {
-      ...base,
-      players: base.players.map((p) => (p.id === HUMAN
-        ? { ...p, pos: { x: hit.x, y: 0, z: hit.z }, vel: { x: 0, z: 0 } }
-        : p)),
-    };
-    s.curr = placed;
-    s.prev = placed;
-    expect(humansBallGesture(placed, HUMAN, NEUTRAL_COMMAND)).toBe('attack');
-    return s;
-  }
-
-  /** Échange en cours : attaque adverse qui descend sur l'humain (réception attendue). */
-  function receptionSession(): Session {
-    const s = newSession(config(1), { magnet: false, reducedMotion: false });
-    const traj = launchTo({ x: 1, y: 3, z: 1 }, { x: -2, y: R, z: -5 }, 1.2, 0);
-    const base: GameState = {
-      ...s.curr, tick: 10, phase: 'rally', phaseStartTick: 0,
-      ball: {
-        mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 10)),
-        lastTouch: { playerId: 3, team: 1, gesture: 'attack', tick: 0 },
-      },
-      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null },
-      events: [],
-    };
-    const contact = contactPoint(base, HUMAN, 'reception')!;
-    const placed: GameState = {
-      ...base,
-      players: base.players.map((p) => (p.id === HUMAN
-        ? { ...p, pos: { x: contact.x, y: 0, z: contact.z - 1 }, vel: { x: 0, z: 0 } }
-        : p)),
-    };
-    s.curr = placed;
-    s.prev = placed;
-    expect(humansBallGesture(placed, HUMAN, NEUTRAL_COMMAND)).toBe('reception');
-    return s;
-  }
-
   it('forwardAim : vers le camp adverse', () => {
     expect(forwardAim(0)).toEqual({ x: 0, z: 1 });
     expect(forwardAim(1)).toEqual({ x: 0, z: -1 });
@@ -826,7 +870,7 @@ describe('advanceFrame : charge du saut d’attaque (spec Attaque v2 § 5.1)', (
     expect(cmd!.actionPressed).toBe(false);
     expect(s.tipLatch).toBe(false);
     expect(s.curr.players[HUMAN]!.pending).toMatchObject({ gesture: 'attack', tip: true });
-    expect(s.pendingExplanation).not.toBeNull();
+    expect(s.pendingPress).toMatchObject({ type: 'press', playerId: HUMAN, gesture: 'attack' });
     const after = vi.mocked(step).mock.calls.length;
     advanceFrame(s, input(), DT, now += DT); // relâchement
     advanceFrame(s, input(), DT, now += DT);
@@ -1099,14 +1143,318 @@ describe('advanceFrame : charge du saut d’attaque (spec Attaque v2 § 5.1)', (
     expect(s.curr.players[HUMAN]!.pending?.gesture).toBe('attack');
   });
 
-  it('l’explication d’un appui chargé est calculée avec sa charge (carte du dernier appui)', () => {
+  it('le press d’un appui chargé est évalué par la simulation avec sa charge (carte du dernier appui)', () => {
     const s = attackSession(2.0, 10);
     let now = 1;
     advanceFrame(s, pressHeld(), DT, now);
     const before = s.curr;
     const charge = s.charge!.value;
-    advanceFrame(s, input(), STEP_DT * 1.5, now += STEP_DT * 1.5); // un step : l'envoi
-    expect(s.pendingExplanation).toEqual(explainPress(before, HUMAN, 'attack', before.tick + 1, charge));
-    expect(s.pendingExplanation).not.toEqual(explainPress(before, HUMAN, 'attack', before.tick + 1));
+    const calls = vi.mocked(step).mock.calls.length;
+    advanceFrame(s, input(), STEP_DT * 1.5, now += STEP_DT * 1.5); // l'envoi
+    // Le press en attente est celui que la simulation a émis dans ce step, pas une prédiction de l'interface.
+    const emitted = vi.mocked(step).mock.results.slice(calls)
+      .flatMap((r) => (r.value as GameState).events).filter((e) => e.type === 'press');
+    expect(emitted).toHaveLength(1);
+    expect(s.pendingPress).toEqual(emitted[0]);
+    const atPress = { ...before, tick: before.tick + 1 };
+    expect(s.pendingPress!.breakdown).toEqual(evaluatePress(atPress, HUMAN, 'attack', charge).breakdown);
+    expect(s.pendingPress!.breakdown).not.toEqual(evaluatePress(atPress, HUMAN, 'attack').breakdown);
+  });
+});
+
+describe('advanceFrame : carte du geste construite à partir du press de la simulation (spec 3v3 et finitions § 5)', () => {
+  type PressEvent = Extract<GameEvent, { type: 'press' }>;
+  const pressesOf = (events: readonly GameEvent[]): PressEvent[] =>
+    events.filter((e): e is PressEvent => e.type === 'press' && e.playerId === HUMAN);
+  /** Palier attendu de la carte : celui de la touche, ou `miss` pour un raté. */
+  const tierOf = (e: GameEvent | undefined) => (e?.type === 'touch' ? e.tier : e?.type === 'whiff' ? 'miss' : null);
+
+  // Les tests « scriptés » remplacent le step par des événements choisis : la frame ne lit que les
+  // événements, la phase et le plongeon de l'état produit.
+  afterEach(() => {
+    vi.mocked(step).mockReset();
+  });
+
+  const SET_BREAKDOWN: PressBreakdown = { placement: 0.9, timing: 0.8, distance: 0.6, deltaTicks: 2 };
+  const BLOCK_BREAKDOWN: PressBreakdown = { placement: 1, timing: 0.7, distance: 0, deltaTicks: -3 };
+  const pressEvent = (gesture: Gesture, breakdown: PressBreakdown, playerId = HUMAN): GameEvent =>
+    ({ type: 'press', playerId, gesture, quality: 0.72, breakdown });
+  const touchEvent = (gesture: Gesture, extra: { dive?: true } = {}): GameEvent =>
+    ({ type: 'touch', playerId: HUMAN, gesture, quality: 0.7, tier: 'good', ...extra });
+  const whiffEvent = (gesture: Gesture, cause?: 'ballChanged' | 'blockMissed'): GameEvent =>
+    ({ type: 'whiff', playerId: HUMAN, gesture, ...(cause === undefined ? {} : { cause }) });
+
+  /** Session sans gel ni vibration : une frame d'un tick joue exactement un step. */
+  function scripted(): Session {
+    const s = newSession(config(1), { magnet: false, reducedMotion: true });
+    s.fx = { onEvents: () => {}, advance: () => NEUTRAL_FX };
+    return s;
+  }
+
+  /** Joue un step dont la simulation renvoie ces événements, avec les champs d'état donnés en plus (phase, joueurs). */
+  function playScripted(s: Session, events: GameEvent[], patch: Partial<GameState> = {}): FrameOutput {
+    vi.mocked(step).mockImplementationOnce((state) => ({ ...state, tick: state.tick + 1, events, ...patch }));
+    return advanceFrame(s, input(), STEP_DT, 1);
+  }
+  const inPhase = (phase: MatchPhase): Partial<GameState> => ({ phase });
+
+  it('service : la carte reprend exactement le breakdown du press de la simulation', () => {
+    const { s, now: t0 } = atHumanServe();
+    let now = toss(s, t0);
+    now += STEP_DT * 1.5;
+    const out = advanceFrame(s, press(), STEP_DT * 1.5, now); // frappe juste après le lancer
+    const [emitted] = pressesOf(out.overlay.events);
+    expect(emitted).toBeDefined();
+    expect(emitted!.breakdown.timing).toBeNull();
+    expect(emitted!.breakdown.deltaTicks).toBeLessThan(0);
+    expect(out.hud.lastPress!.breakdown).toEqual(emitted!.breakdown);
+    expect(s.pendingPress).toBeNull(); // consommé par le résultat du même tick
+  });
+
+  it('réception : la carte reprend exactement le breakdown du press, et le palier de la touche', () => {
+    const s = receptionSession();
+    const ideal = idealPressTick(s.curr, HUMAN, 'reception')!;
+    s.curr = s.prev = { ...s.curr, tick: ideal - 4 }; // l'appui est évalué 3 ticks avant l'instant idéal
+    const out = advanceFrame(s, press(), STEP_DT * 1.5, 1);
+    const [emitted] = pressesOf(out.overlay.events);
+    const [result] = humanEvents(out.overlay.events);
+    expect(emitted!.breakdown.deltaTicks).toBe(-3);
+    expect(emitted!.breakdown.distance).toBeCloseTo(1);
+    expect(result).toMatchObject({ type: 'touch', gesture: 'reception' });
+    const last = out.hud.lastPress!;
+    expect(last.breakdown).toEqual(emitted!.breakdown);
+    expect(last.tier).toBe(tierOf(result));
+    expect(last).toMatchObject({ whiff: false, whiffCause: null, dive: false });
+  });
+
+  it('une touche de palier miss affiche un indice (aujourd’hui « RATÉ » sans cause)', () => {
+    const s = receptionSession();
+    const contact = contactPoint(s.curr, HUMAN, 'reception')!;
+    const ideal = idealPressTick(s.curr, HUMAN, 'reception')!;
+    const far = {
+      ...s.curr, tick: ideal - 1,
+      players: s.curr.players.map((p) => (p.id === HUMAN ? { ...p, pos: { x: contact.x, y: 0, z: contact.z - 1.3 } } : p)),
+    };
+    s.curr = s.prev = far;
+    const out = advanceFrame(s, press(), STEP_DT * 1.5, 1);
+    const [result] = humanEvents(out.overlay.events);
+    expect(result).toMatchObject({ type: 'touch', tier: 'miss' }); // touchée, mais notée sous 0,3
+    const last = out.hud.lastPress!;
+    expect(last).toMatchObject({ tier: 'miss', whiff: false });
+    expect(hintText(last.breakdown)).toBe('Un peu loin');
+    expect(pressCauseText(last)).toBe('Un peu loin');
+  });
+
+  it('attaque : la carte, créée au résultat, reprend le breakdown du press émis au départ du saut', () => {
+    const s = attackSession(2.0, 10);
+    const ideal = idealPressTick(s.curr, HUMAN, 'attack')!;
+    s.curr = s.prev = { ...s.curr, tick: ideal - 6 };
+    advanceFrame(s, input({ actionPressed: true }, { actionHeld: true }), STEP_DT * 1.5, 1); // début de la charge
+    expect(s.charge).not.toBeNull();
+    const events: GameEvent[] = [];
+    let out = advanceFrame(s, input(), STEP_DT * 1.5, 2); // relâchement : le saut part
+    events.push(...out.overlay.events);
+    for (let i = 0; i < 200 && out.hud.lastPress === null; i++) {
+      out = advanceFrame(s, input(), STEP_DT * 1.5, 3 + i);
+      events.push(...out.overlay.events);
+    }
+    const [emitted] = pressesOf(events);
+    const [result] = humanEvents(events);
+    expect(emitted).toMatchObject({ gesture: 'attack' });
+    expect(result).toMatchObject({ gesture: 'attack' });
+    const last = out.hud.lastPress!;
+    expect(last.breakdown).toEqual(emitted!.breakdown);
+    expect(last.whiff).toBe(result!.type === 'whiff');
+    expect(last.tier).toBe(tierOf(result));
+    expect(s.pendingPress).toBeNull();
+  });
+
+  it('attaque rejouée avant le sommet (simulation réelle) : la carte indique « Ballon déjà joué »', () => {
+    const s = attackSession(2.0, 10);
+    s.brains = s.brains.map(() => null);
+    const ideal = idealPressTick(s.curr, HUMAN, 'attack')!;
+    s.curr = s.prev = { ...s.curr, tick: ideal - 1 };
+    const out = advanceFrame(s, input({ tipPressed: true }), STEP_DT * 1.5, 1); // feinte, au bon moment
+    const [emitted] = pressesOf(out.overlay.events);
+    expect(emitted!.quality).not.toBeNull(); // bien évaluée au départ du saut
+    // Un autre joueur rejoue le ballon avant le sommet du saut : l'évaluation n'est plus valable.
+    const ball = s.curr.ball;
+    const replayed = launchTo(ball.pos, { x: -1, y: R, z: -4 }, 1.5, s.curr.tick + 1);
+    s.curr = { ...s.curr, ball: { ...ball, traj: replayed } };
+    let last = null;
+    for (let i = 0; i < 100 && last === null; i++) last = advanceFrame(s, input(), STEP_DT * 1.5, 2 + i).hud.lastPress;
+    expect(last).toMatchObject({ tier: 'miss', whiff: true, whiffCause: 'ballChanged', dive: false });
+    expect(last!.breakdown).toEqual(emitted!.breakdown);
+    expect(pressCauseText(last!)).toBe('Ballon déjà joué');
+  });
+
+  it('contre manqué (simulation réelle) : la carte indique « Contre manqué »', () => {
+    const s = blockSession();
+    const ideal = idealPressTick(s.curr, HUMAN, 'block')!;
+    s.curr = s.prev = { ...s.curr, tick: ideal - 6 }; // appui 5 ticks avant l'instant idéal, encore synchronisé
+    const out = advanceFrame(s, press(), STEP_DT * 1.5, 1);
+    const [emitted] = pressesOf(out.overlay.events);
+    expect(emitted!.breakdown).toMatchObject({ placement: 1, timing: 1, distance: 0 });
+    expect(s.pendingPress).toEqual(emitted);
+    let last = null;
+    for (let i = 0; i < 150 && last === null && s.curr.phase === 'rally'; i++) {
+      last = advanceFrame(s, input(), STEP_DT * 1.5, 2 + i).hud.lastPress;
+    }
+    expect(last).toMatchObject({ tier: 'miss', whiff: true, whiffCause: 'blockMissed', dive: false });
+    expect(last!.breakdown).toEqual(emitted!.breakdown);
+    expect(missReasonText(last!.breakdown, last!.whiffCause)).toBe('Contre manqué');
+    expect(s.pendingPress).toBeNull();
+  });
+
+  it('vigilance 2 (simulation réelle) : un contre dont le point se termine ne produit aucune carte, ni au point suivant', () => {
+    const s = blockSession();
+    const ideal = idealPressTick(s.curr, HUMAN, 'block')!;
+    s.curr = s.prev = { ...s.curr, tick: ideal + 5 }; // appui 6 ticks après l'instant idéal : le saut finit après l'atterrissage
+    advanceFrame(s, press(), STEP_DT * 1.5, 1);
+    const { resolveTick } = s.curr.players[HUMAN]!.pending!;
+    expect(s.pendingPress).toMatchObject({ gesture: 'block' });
+    for (let i = 0; i < 150 && s.curr.phase === 'rally'; i++) advanceFrame(s, input(), STEP_DT * 1.5, 2 + i);
+    expect(s.curr.phase).toBe('pointScored');
+    expect(s.curr.tick).toBeLessThan(resolveTick); // le point s'est terminé avant la fin du saut
+    expect(s.lastPress).toBeNull();
+    expect(s.pendingPress).toBeNull(); // oublié au changement de phase
+    for (let i = 0; i < 600 && s.curr.phase !== 'serve'; i++) advanceFrame(s, input(), 0.05, 100 + i);
+    expect(s.curr.phase).toBe('serve');
+    expect(s.lastPress).toBeNull();
+    expect(s.pendingPress).toBeNull();
+  });
+
+  it('un press d’attaque suivi d’un press de contre n’est jamais apparié au whiff de l’attaque', () => {
+    const s = scripted();
+    playScripted(s, [pressEvent('attack', SET_BREAKDOWN)]);
+    expect(s.pendingPress).toMatchObject({ gesture: 'attack' });
+    playScripted(s, [pressEvent('block', BLOCK_BREAKDOWN)]); // le press de contre remplace celui de l'attaque
+    expect(s.pendingPress).toMatchObject({ gesture: 'block' });
+    const out = playScripted(s, [whiffEvent('attack', 'ballChanged')]);
+    expect(out.hud.lastPress).toBeNull();
+    expect(s.pendingPress).toMatchObject({ gesture: 'block' }); // le contre attend toujours son résultat
+    const done = playScripted(s, [touchEvent('block')]);
+    expect(done.hud.lastPress).toMatchObject({ tier: 'good', whiff: false, breakdown: BLOCK_BREAKDOWN });
+    expect(s.pendingPress).toBeNull();
+  });
+
+  it('même tick : press d’attaque, press de contre puis whiff d’attaque, sans carte', () => {
+    const s = scripted();
+    const out = playScripted(s, [
+      pressEvent('attack', SET_BREAKDOWN), pressEvent('block', BLOCK_BREAKDOWN), whiffEvent('attack', 'ballChanged'),
+    ]);
+    expect(out.hud.lastPress).toBeNull();
+    expect(s.pendingPress).toMatchObject({ gesture: 'block' });
+  });
+
+  it('vigilance 2 : un contre dont le point se termine ne produit aucune carte, ni la touche du point suivant', () => {
+    const s = scripted();
+    playScripted(s, [pressEvent('block', BLOCK_BREAKDOWN)]);
+    const ended = playScripted(s, [{ type: 'point', winner: 1, reason: 'landedIn' }], inPhase('pointScored'));
+    expect(ended.hud.lastPress).toBeNull();
+    expect(s.pendingPress).toBeNull(); // oublié au changement de phase
+    playScripted(s, [], inPhase('placement'));
+    playScripted(s, [], inPhase('serve'));
+    playScripted(s, [], inPhase('rally'));
+    // Point suivant, sans nouvel appui : ni une touche ni un contre manqué ne reprennent l'ancien press.
+    expect(playScripted(s, [touchEvent('block')]).hud.lastPress).toBeNull();
+    expect(playScripted(s, [whiffEvent('block', 'blockMissed')]).hud.lastPress).toBeNull();
+    expect(s.lastPress).toBeNull();
+  });
+
+  it('un press dont le geste est joué au même tick que le changement de phase donne sa carte', () => {
+    const s = scripted();
+    const out = playScripted(s, [pressEvent('set', SET_BREAKDOWN), touchEvent('set')], inPhase('pointScored'));
+    expect(out.hud.lastPress).toMatchObject({ whiff: false, breakdown: SET_BREAKDOWN });
+    expect(s.pendingPress).toBeNull();
+  });
+
+  it('contre manqué : la carte indique la cause « Contre manqué »', () => {
+    const s = scripted();
+    playScripted(s, [pressEvent('block', BLOCK_BREAKDOWN)]);
+    const out = playScripted(s, [whiffEvent('block', 'blockMissed')]);
+    const last = out.hud.lastPress!;
+    expect(last).toMatchObject({ tier: 'miss', whiff: true, whiffCause: 'blockMissed', dive: false, breakdown: BLOCK_BREAKDOWN });
+    expect(missReasonText(last.breakdown, last.whiffCause)).toBe('Contre manqué');
+    expect(pressCauseText(last)).toBe('Contre manqué');
+    expect(s.pendingPress).toBeNull();
+  });
+
+  it('contre manqué au tick où l’humain lance un plongeon : c’est le raté du contre, pas celui d’un plongeon', () => {
+    const s = scripted();
+    playScripted(s, [pressEvent('block', BLOCK_BREAKDOWN)]);
+    const diving = s.curr.players.map((p) => (p.id === HUMAN
+      ? { ...p, dive: { startTick: s.curr.tick + 1, from: p.pos, dir: { x: 1, z: 0 } } }
+      : p));
+    const out = playScripted(s, [whiffEvent('block', 'blockMissed')], { players: diving });
+    expect(out.hud.lastPress).toMatchObject({ whiff: true, whiffCause: 'blockMissed', dive: false, breakdown: BLOCK_BREAKDOWN });
+    expect(s.pendingPress).toBeNull();
+  });
+
+  it('attaque rejouée avant le sommet : la carte indique « Ballon déjà joué »', () => {
+    const s = scripted();
+    playScripted(s, [pressEvent('attack', SET_BREAKDOWN)]);
+    const out = playScripted(s, [whiffEvent('attack', 'ballChanged')]);
+    expect(out.hud.lastPress).toMatchObject({ tier: 'miss', whiff: true, whiffCause: 'ballChanged' });
+    expect(pressCauseText(out.hud.lastPress!)).toBe('Ballon déjà joué');
+  });
+
+  it('un press en remplace un autre ; les événements des autres joueurs sont ignorés', () => {
+    const s = scripted();
+    playScripted(s, [pressEvent('reception', SET_BREAKDOWN)]);
+    playScripted(s, [pressEvent('set', BLOCK_BREAKDOWN)]);
+    expect(s.pendingPress).toMatchObject({ gesture: 'set', breakdown: BLOCK_BREAKDOWN });
+    const out = playScripted(s, [
+      pressEvent('attack', SET_BREAKDOWN, 3),
+      { type: 'touch', playerId: 3, gesture: 'set', quality: 0.9, tier: 'perfect' },
+    ]);
+    expect(out.hud.lastPress).toBeNull();
+    expect(s.pendingPress).toMatchObject({ playerId: HUMAN, gesture: 'set' });
+  });
+
+  it('plongeon : carte neutre (DIVE_BREAKDOWN), sans consommer le press en attente', () => {
+    const s = scripted();
+    expect(DIVE_BREAKDOWN).toEqual({ placement: null, timing: null, distance: null, deltaTicks: null });
+    playScripted(s, [pressEvent('attack', SET_BREAKDOWN)]);
+    const out = playScripted(s, [touchEvent('reception', { dive: true })]);
+    expect(out.hud.lastPress).toMatchObject({ dive: true, whiff: false, breakdown: DIVE_BREAKDOWN });
+    expect(s.pendingPress).toMatchObject({ gesture: 'attack' });
+  });
+
+  it('pause de 5 s juste après une touche : la carte est toujours visible à la reprise (horloge de jeu)', () => {
+    const { s, now: t0 } = atHumanServe();
+    let now = toss(s, t0);
+    now += STEP_DT * 1.5;
+    advanceFrame(s, press(), STEP_DT * 1.5, now); // frappe : la carte apparaît
+    const card = s.lastPress!;
+    expect(card).not.toBeNull();
+    expect(card.at).toBe(s.gameTime);
+    advanceFrame(s, input({}, { pausePressed: true }), 0.016, now += 0.016);
+    expect(s.paused).toBe(true);
+    const frozen = s.gameTime;
+    for (let i = 0; i < 5; i++) {
+      const out = advanceFrame(s, input(), 1, now += 1); // 5 s réelles en pause
+      expect(out.hud.now).toBe(frozen);
+      expect(out.hud.lastPress).toBe(card);
+    }
+    expect(5).toBeGreaterThan(TUNING.fx.feedbackSeconds);
+    const resumed = advanceFrame(s, input({}, { pausePressed: true }), 0.016, now += 0.016);
+    expect(s.paused).toBe(false);
+    expect(resumed.hud.lastPress).toBe(card);
+    expect(resumed.hud.now - resumed.hud.lastPress!.at).toBeLessThan(TUNING.fx.feedbackSeconds);
+  });
+
+  it('gameTime : avance de min(frameDt, MAX_FRAME_DT) hors pause, jamais en pause', () => {
+    const s = newSession(config(1), OPTIONS);
+    expect(s.gameTime).toBe(0);
+    advanceFrame(s, input(), 0.1, 100);
+    expect(s.gameTime).toBeCloseTo(0.1);
+    advanceFrame(s, input(), 30, 200); // onglet figé : plafonné
+    expect(s.gameTime).toBeCloseTo(0.1 + MAX_FRAME_DT);
+    const t = s.gameTime;
+    advanceFrame(s, input({}, { pausePressed: true }), 0.1, 300);
+    advanceFrame(s, input(), 1, 400);
+    expect(s.gameTime).toBe(t);
+    expect(advanceFrame(s, input(), 1, 500).hud.now).toBe(t);
   });
 });

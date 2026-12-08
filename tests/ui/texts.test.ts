@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { PointReason } from '../../src/sim/types';
-import type { PressExplanation } from '../../src/ui/overlay';
+import type { PointReason, PressBreakdown } from '../../src/sim/types';
 import {
-  deviceKeyLabel, diveHintText, gestureLabel, hintText, matchEndText, missReasonText, pointReasonText, setEndText,
-  tierBanner, tierText,
+  deviceKeyLabel, diveHintText, gestureLabel, hintText, matchEndText, missReasonText, pointReasonText,
+  pressCauseText, setEndText, tierBanner, tierText,
 } from '../../src/ui/texts';
 
 describe('pointReasonText', () => {
@@ -54,8 +53,8 @@ describe('setEndText / matchEndText', () => {
   });
 });
 
-const expl = (e: Partial<PressExplanation>): PressExplanation => ({
-  placement: 1, timing: 1, distance: 0, deltaTicks: 0, ...e,
+const bd = (b: Partial<PressBreakdown>): PressBreakdown => ({
+  placement: 1, timing: 1, distance: 0, deltaTicks: 0, ...b,
 });
 
 describe('gestureLabel', () => {
@@ -91,35 +90,68 @@ describe('tierBanner', () => {
 });
 
 describe('missReasonText', () => {
-  it('trop loin en premier', () => {
-    expect(missReasonText(expl({ placement: null, timing: null, deltaTicks: -30 }))).toBe('Trop loin');
+  it('ballon injouable en premier : deltaTicks nul, quoi que disent les autres champs', () => {
+    expect(missReasonText(bd({ deltaTicks: null, placement: null, timing: null, distance: null }), null))
+      .toBe('Ballon injouable');
+    expect(missReasonText(bd({ deltaTicks: null }), 'ballChanged')).toBe('Ballon injouable');
   });
 
-  it('trop tôt / trop tard selon le signe', () => {
-    expect(missReasonText(expl({ placement: 0.8, timing: null, deltaTicks: 15 }))).toBe('Trop tard');
-    expect(missReasonText(expl({ placement: 0.8, timing: null, deltaTicks: -15 }))).toBe('Trop tôt');
+  it('trop loin quand le placement est nul, avant le timing et la cause', () => {
+    expect(missReasonText(bd({ placement: null, timing: null, deltaTicks: -30 }), null)).toBe('Trop loin');
+    expect(missReasonText(bd({ placement: null }), 'blockMissed')).toBe('Trop loin');
   });
 
-  it("null quand l'appui était dans les limites", () => {
-    expect(missReasonText(expl({}))).toBeNull();
+  it('trop tôt / trop tard quand le timing est nul, selon le signe', () => {
+    expect(missReasonText(bd({ placement: 0.8, timing: null, deltaTicks: 15 }), null)).toBe('Trop tard');
+    expect(missReasonText(bd({ placement: 0.8, timing: null, deltaTicks: -15 }), null)).toBe('Trop tôt');
+    expect(missReasonText(bd({ placement: 0.8, timing: null, deltaTicks: -15 }), 'ballChanged')).toBe('Trop tôt');
+  });
+
+  it('ballon déjà joué : tout est non nul et la simulation donne la cause ballChanged', () => {
+    expect(missReasonText(bd({}), 'ballChanged')).toBe('Ballon déjà joué');
+  });
+
+  it('contre manqué : tout est non nul et la simulation donne la cause blockMissed', () => {
+    expect(missReasonText(bd({}), 'blockMissed')).toBe('Contre manqué');
+  });
+
+  it('dernier recours défensif : tout est non nul et aucune cause, la chaîne n’est jamais vide', () => {
+    expect(missReasonText(bd({}), null)).toBe('Ballon manqué');
   });
 });
 
 describe('hintText', () => {
   it('trop tôt / trop tard quand le timing est la note la plus basse', () => {
-    expect(hintText(expl({ placement: 0.9, timing: 0.4, deltaTicks: -8 }))).toBe('Un peu tôt');
-    expect(hintText(expl({ placement: 0.9, timing: 0.4, deltaTicks: 8 }))).toBe('Un peu tard');
+    expect(hintText(bd({ placement: 0.9, timing: 0.4, deltaTicks: -8 }))).toBe('Un peu tôt');
+    expect(hintText(bd({ placement: 0.9, timing: 0.4, deltaTicks: 8 }))).toBe('Un peu tard');
+  });
+
+  it('un deltaTicks nul compte comme positif (un peu tard)', () => {
+    expect(hintText(bd({ placement: 0.9, timing: 0.4, deltaTicks: null }))).toBe('Un peu tard');
   });
 
   it('un peu loin quand le placement est la note la plus basse (égalité comprise)', () => {
-    expect(hintText(expl({ placement: 0.3, timing: 0.9, deltaTicks: 2 }))).toBe('Un peu loin');
-    expect(hintText(expl({ placement: 0.4, timing: 0.4, deltaTicks: 2 }))).toBe('Un peu loin');
+    expect(hintText(bd({ placement: 0.3, timing: 0.9, deltaTicks: 2 }))).toBe('Un peu loin');
+    expect(hintText(bd({ placement: 0.4, timing: 0.4, deltaTicks: 2 }))).toBe('Un peu loin');
   });
 
   it('null si les deux notes sont à 0,6 ou plus, ou si une note est nulle', () => {
-    expect(hintText(expl({ placement: 0.6, timing: 0.7 }))).toBeNull();
-    expect(hintText(expl({ placement: null }))).toBeNull();
-    expect(hintText(expl({ timing: null }))).toBeNull();
+    expect(hintText(bd({ placement: 0.6, timing: 0.7 }))).toBeNull();
+    expect(hintText(bd({ placement: null }))).toBeNull();
+    expect(hintText(bd({ timing: null }))).toBeNull();
+  });
+});
+
+describe('pressCauseText (le texte dépend du résultat, pas du palier)', () => {
+  it('un raté (whiff) affiche toujours une cause', () => {
+    expect(pressCauseText({ whiff: true, whiffCause: 'blockMissed', breakdown: bd({}) })).toBe('Contre manqué');
+    expect(pressCauseText({ whiff: true, whiffCause: null, breakdown: bd({ placement: null }) })).toBe('Trop loin');
+  });
+
+  it('une touche affiche l’indice, y compris au palier miss (note sous 0,3)', () => {
+    expect(pressCauseText({ whiff: false, whiffCause: null, breakdown: bd({ placement: 0.2, timing: 0.9, deltaTicks: 1 }) }))
+      .toBe('Un peu loin');
+    expect(pressCauseText({ whiff: false, whiffCause: null, breakdown: bd({}) })).toBeNull();
   });
 });
 

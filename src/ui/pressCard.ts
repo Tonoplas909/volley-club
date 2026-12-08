@@ -1,13 +1,19 @@
 import { TUNING } from '../sim/tuning';
-import type { QualityTier } from '../sim/types';
-import type { PressExplanation } from './overlay';
-import { DIVE_TAG, hintText, missReasonText, tierBanner } from './texts';
+import type { PressBreakdown, QualityTier, WhiffCause } from '../sim/types';
+import { DIVE_TAG, pressCauseText, tierBanner } from './texts';
 
 export type LastPressView = {
+  /** Palier de l'événement `touch` (ou `miss` pour un `whiff`). */
   tier: QualityTier;
-  explanation: PressExplanation;
-  /** Touche ou raté en plongeon : pas de barres ni de cause (explainPress ne s'applique pas). */
+  /** Détail du jugement, tel que la simulation l'a émis dans l'événement `press` ; champs nuls pour un plongeon. */
+  breakdown: PressBreakdown;
+  /** Le résultat est un raté (`whiff`) : le texte de la cause en dépend, pas du palier (Ruling 6). */
+  whiff: boolean;
+  /** Cause portée par le `whiff` de la simulation (ballon déjà joué, contre manqué), sinon null. */
+  whiffCause: WhiffCause | null;
+  /** Touche ou raté en plongeon : pas de barres ni de cause (la réception d'urgence n'a pas de `press`). */
   dive: boolean;
+  /** Temps de jeu de la carte, en secondes (`Session.gameTime`) : il n'avance pas pendant la pause. */
   at: number;
 };
 
@@ -43,7 +49,10 @@ function bar(name: string): { row: HTMLElement; fill: HTMLElement; value: HTMLEl
   return { row, fill, value };
 }
 
-/** Carte du dernier geste (spec § 3.2), visible `feedbackSeconds` après l'appui. */
+/**
+ * Carte du dernier geste (spec § 3.2), visible `feedbackSeconds` après l'appui, en temps de jeu : `now` et
+ * `lastPress.at` sont des `Session.gameTime`, donc la carte ne s'efface pas pendant la pause.
+ */
 export function createPressCard(root: HTMLElement): PressCard {
   const card = document.createElement('div');
   card.className = 'press-card';
@@ -71,7 +80,7 @@ export function createPressCard(root: HTMLElement): PressCard {
         return;
       }
       card.hidden = false;
-      const { tier, explanation, dive } = lastPress;
+      const { tier, breakdown, dive } = lastPress;
       setText(tierEl, tierBanner(tier));
       for (const t of TIERS) card.classList.toggle(`tier-${t}`, t === tier);
       diveTag.hidden = !dive;
@@ -80,13 +89,13 @@ export function createPressCard(root: HTMLElement): PressCard {
       if (dive) {
         cause.hidden = true;
       } else {
-        const p = percent(explanation.placement);
-        const t = percent(explanation.timing);
+        const p = percent(breakdown.placement);
+        const t = percent(breakdown.timing);
         placement.fill.style.width = `${p}%`;
         timing.fill.style.width = `${t}%`;
         setText(placement.value, `${p} %`);
         setText(timing.value, `${t} %`);
-        const text = tier === 'miss' ? missReasonText(explanation) : hintText(explanation);
+        const text = pressCauseText(lastPress);
         cause.hidden = text === null;
         setText(cause, text ?? '');
       }

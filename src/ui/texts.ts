@@ -1,5 +1,6 @@
-import type { Difficulty, Gesture, MatchFormat, PointReason, QualityTier } from '../sim/types';
-import type { PressExplanation } from './overlay';
+import type {
+  Difficulty, Gesture, MatchFormat, PointReason, PressBreakdown, QualityTier, WhiffCause,
+} from '../sim/types';
 
 const REASON_TEXT: Record<PointReason, string> = {
   landedIn: 'Point !',
@@ -71,19 +72,38 @@ export function tierBanner(tier: QualityTier): string {
   return TIER_BANNER[tier];
 }
 
-/** Cause d'un raté : trop loin d'abord, sinon trop tôt / trop tard ; null si l'appui était dans les limites. */
-export function missReasonText(e: PressExplanation): string | null {
-  if (e.placement === null) return 'Trop loin';
-  if (e.timing === null) return e.deltaTicks < 0 ? 'Trop tôt' : 'Trop tard';
-  return null;
+/**
+ * Cause d'un raté (whiff), dans l'ordre de la spec § 5.2 : ballon injouable (pas d'instant idéal), trop loin,
+ * trop tôt / trop tard (selon le signe de deltaTicks), puis la cause portée par la simulation (ballon déjà
+ * joué, contre manqué). Renvoie toujours une chaîne : « Ballon manqué » est le dernier recours défensif,
+ * normalement inatteignable.
+ */
+export function missReasonText(b: PressBreakdown, cause: WhiffCause | null): string {
+  if (b.deltaTicks === null) return 'Ballon injouable';
+  if (b.placement === null) return 'Trop loin';
+  if (b.timing === null) return b.deltaTicks < 0 ? 'Trop tôt' : 'Trop tard';
+  if (cause === 'ballChanged') return 'Ballon déjà joué';
+  if (cause === 'blockMissed') return 'Contre manqué';
+  return 'Ballon manqué';
 }
 
-/** Indice dominant quand une des deux notes est sous 0,6 ; null sinon. */
-export function hintText(e: PressExplanation): string | null {
-  if (e.placement === null || e.timing === null) return null;
-  if (Math.min(e.placement, e.timing) >= HINT_THRESHOLD) return null;
-  if (e.placement <= e.timing) return 'Un peu loin';
-  return e.deltaTicks < 0 ? 'Un peu tôt' : 'Un peu tard';
+/** Indice dominant quand une des deux notes est sous 0,6 ; null sinon (un deltaTicks nul compte comme positif). */
+export function hintText(b: PressBreakdown): string | null {
+  if (b.placement === null || b.timing === null) return null;
+  if (Math.min(b.placement, b.timing) >= HINT_THRESHOLD) return null;
+  if (b.placement <= b.timing) return 'Un peu loin';
+  return (b.deltaTicks ?? 0) < 0 ? 'Un peu tôt' : 'Un peu tard';
+}
+
+/**
+ * Texte de la carte du geste (Ruling 6) : il dépend du résultat, pas du palier. Un raté (whiff) donne toujours
+ * sa cause. Une touche, y compris de palier « miss » (notée sous 0,3), donne l'indice dominant, ou rien si ses
+ * deux notes sont bonnes.
+ */
+export function pressCauseText(
+  view: { whiff: boolean; whiffCause: WhiffCause | null; breakdown: PressBreakdown },
+): string | null {
+  return view.whiff ? missReasonText(view.breakdown, view.whiffCause) : hintText(view.breakdown);
 }
 
 export function setEndText(winnerIsPlayerTeam: boolean): string {

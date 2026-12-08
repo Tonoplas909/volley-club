@@ -3,10 +3,7 @@
  */
 import { whoTakesBall } from '../sim/ai/decisions';
 import { canDiveToBall } from '../sim/dive';
-import {
-  blockSyncScore, contactPoint, evaluatePress, gestureFor, idealPressTick, placementScore, pressDistance,
-  timingScore,
-} from '../sim/touch';
+import { contactPoint, evaluatePress, gestureFor, idealPressTick } from '../sim/touch';
 import { TUNING } from '../sim/tuning';
 import type { Command, GameState, Gesture, PlayerState } from '../sim/types';
 
@@ -115,33 +112,4 @@ export function timingRing(state: GameState, humanId: number | null, cmd: Comman
   if (gap < 0 || gap > TIMING_RING_TICKS) return null;
   if (!isInReach(state, human, gesture, ideal, charge)) return null;
   return gap / TIMING_RING_TICKS;
-}
-
-/** Détail d'un appui : notes (null = hors limite), distance au contact et écart (négatif = trop tôt). */
-export type PressExplanation = {
-  placement: number | null;
-  timing: number | null;
-  distance: number;
-  deltaTicks: number;
-};
-
-/**
- * Explique un appui évalué au tick `pressTick` (la simulation l'évalue à `avant.tick + 1`), avec les
- * mêmes règles que evaluatePress (distance via pressDistance, timing de synchronisation pour le
- * contre). Sans point de contact connu, la distance est infinie. `charge` : hauteur du saut
- * d'attaque, comme pour evaluatePress (ignorée par les autres gestes).
- */
-export function explainPress(
-  state: GameState,
-  playerId: number,
-  gesture: Gesture,
-  pressTick: number,
-  charge = 0.5,
-): PressExplanation {
-  const ideal = idealPressTick(state, playerId, gesture, charge);
-  const deltaTicks = ideal === null ? 0 : pressTick - ideal;
-  const timing = gesture === 'block' ? blockSyncScore(deltaTicks) : timingScore(deltaTicks);
-
-  const distance = pressDistance(state, playerId, gesture, charge) ?? Infinity;
-  return { placement: placementScore(distance), timing, distance, deltaTicks };
 }
