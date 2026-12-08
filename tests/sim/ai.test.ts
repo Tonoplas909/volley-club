@@ -1,20 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { createBrain } from '../../src/sim/ai/brain';
 import {
-  assignRoles, chooseAttackAim, chooseServeAim, targetPosition, whoTakesBall,
+  assignRoles, assignSlots, chooseAttackAim, chooseServeAim, defenseSlots,
+  opposingAttacker as decisionsOpposingAttacker, targetPosition, teamSituation, whoTakesBall,
 } from '../../src/sim/ai/decisions';
 import { difficultyPreset } from '../../src/sim/ai/difficulty';
-import { landingPoint, launchTo, positionAt } from '../../src/sim/ball';
+import { landingPoint, launchTo, positionAt, secondsSince } from '../../src/sim/ball';
 import { currentServerId, laneOf, sideOf } from '../../src/sim/court';
 import { initialScore } from '../../src/sim/rules';
 import { createInitialState, NEUTRAL_COMMAND, step } from '../../src/sim/simulation';
-import { attackTarget, contactPoint, idealPressTick } from '../../src/sim/touch';
+import { jumpApexTicks } from '../../src/sim/player';
+import { attackTarget, contactPoint, idealPressTick, opposingAttacker } from '../../src/sim/touch';
 import { TUNING } from '../../src/sim/tuning';
 import type {
   BallState, Command, Difficulty, GameEvent, GameState, MatchConfig, RallyState, TeamId, Trajectory, Vec2,
 } from '../../src/sim/types';
 
 const R = TUNING.ball.radius;
+const DS = TUNING.ai.defenseSlots;
 
 const CONFIG: MatchConfig = {
   format: 'standard',
@@ -63,7 +66,7 @@ function incomingAt(x: number, config: MatchConfig = CONFIG, flightTime = 1.6): 
   return rallyState(
     traj,
     { playerId: n + 1, team: 1, gesture: 'attack', tick: 200 },
-    { touchingTeam: 1, touches: 3, lastToucherId: n + 1 },
+    { touchingTeam: 1, touches: 3, lastToucherId: n + 1, firstToucherId: null },
     config,
   );
 }
@@ -101,7 +104,7 @@ describe('assignRoles', () => {
     const s = rallyState(
       traj,
       { playerId: 2, team: 1, gesture: 'reception', tick: 300 },
-      { touchingTeam: 1, touches: 1, lastToucherId: 2 },
+      { touchingTeam: 1, touches: 1, lastToucherId: 2, firstToucherId: null },
     );
     const roles = assignRoles(s);
     expect(roles[2]).toBe('attacker');
@@ -121,7 +124,7 @@ describe('assignRoles', () => {
     const s = rallyState(
       traj,
       { playerId: 1, team: 0, gesture: 'set', tick: 300 },
-      { touchingTeam: 0, touches: 2, lastToucherId: 1 },
+      { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null },
     );
     const roles = assignRoles(s);
     expect(roles[1]).toBe('defender');
@@ -270,7 +273,7 @@ describe('plongeon de l\'IA (spec Plongeon § 5)', () => {
       const s = rallyState(
         traj,
         { playerId: 1, team: 0, gesture: 'set', tick: 300 },
-        { touchingTeam: 0, touches: 2, lastToucherId: 1 },
+        { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null },
       );
       s.players[0]!.pos = { x: 0, y: 0, z: -8 };
       s.players[1]!.pos = { x: 0, y: 0, z: -1 };
@@ -319,7 +322,7 @@ describe('chooseAttackAim', () => {
     const s = rallyState(
       traj,
       { playerId: 0, team: 0, gesture: 'set', tick: 300 },
-      { touchingTeam: 0, touches: 2, lastToucherId: 0 },
+      { touchingTeam: 0, touches: 2, lastToucherId: 0, firstToucherId: null },
     );
     s.players[1]!.pos = { x: 0, y: 0, z: -1 };
     s.players[2]!.pos = { x: defenders[0]!.x, y: 0, z: defenders[0]!.z };
@@ -461,7 +464,7 @@ describe('cerveau', () => {
       let s = rallyState(
         traj,
         { playerId: 1, team: 0, gesture: 'set', tick: 300 },
-        { touchingTeam: 0, touches: 2, lastToucherId: 1 },
+        { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null },
       );
       s.players[0]!.pos = { x: -2, y: 0, z: -3.5 };
       s.players[1]!.pos = { x: 0, y: 0, z: -1 };
@@ -493,7 +496,7 @@ describe('cerveau', () => {
         let s = rallyState(
           traj,
           { playerId: 1, team: 0, gesture: 'set', tick: 300 },
-          { touchingTeam: 0, touches: 2, lastToucherId: 1 },
+          { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null },
         );
         const hit = contactPoint(s, 0, 'attack')!;
         s.players[0]!.pos = { x: hit.x, y: 0, z: hit.z };
@@ -540,5 +543,172 @@ describe('cerveau', () => {
     const { events } = runBrains(config, 0, 3000);
     const touches = events.filter((e): e is Extract<GameEvent, { type: 'touch' }> => e.type === 'touch');
     expect(touches.some((e) => e.gesture !== 'serve')).toBe(true);
+  });
+});
+
+describe('3 contre 3 (spec 3v3 § 3.3 et 3.4)', () => {
+  const CONFIG3: MatchConfig = { ...CONFIG, playersPerTeam: 3 };
+
+  function place(s: GameState, id: number, x: number, z: number): void {
+    s.players[id]!.pos = { x, y: 0, z };
+    s.players[id]!.vel = { x: 0, z: 0 };
+  }
+
+  /** Équipe 1 (ids 3, 4, 5) après la réception du joueur 3 : ballon qui monte vers le filet côté équipe 1. */
+  function afterOpponentReception(): GameState {
+    const traj = launchTo({ x: 2.5, y: 0.8, z: 5 }, { x: 0, y: R, z: 1 }, 1.6, 300);
+    const s = rallyState(
+      traj,
+      { playerId: 3, team: 1, gesture: 'reception', tick: 300 },
+      { touchingTeam: 1, touches: 1, lastToucherId: 3, firstToucherId: 3 },
+      CONFIG3,
+    );
+    place(s, 3, -2.67, 5);
+    place(s, 4, 0.5, 2);
+    place(s, 5, 2.67, 5);
+    place(s, 0, -2.67, -5);
+    place(s, 1, 0, -5);
+    place(s, 2, 2.67, -5);
+    return s;
+  }
+
+  /** Équipe 0 : réception du joueur 0 (humain), passe du joueur 1 vers le couloir 0 ; le joueur 2 est plus près du point de frappe. */
+  function afterOwnSet(firstToucherId: number | null): { s: GameState; traj: Trajectory } {
+    const traj = launchTo({ x: 0, y: 2.2, z: -1 }, { x: -1.5, y: R, z: -1 }, TUNING.touch.flightTime.set, 300);
+    const s = rallyState(
+      traj,
+      { playerId: 1, team: 0, gesture: 'set', tick: 300 },
+      { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId },
+      CONFIG3,
+    );
+    place(s, 0, -2.67, -5);
+    place(s, 1, 0, -1);
+    place(s, 2, -0.5, -2);
+    for (const id of [3, 4, 5]) place(s, id, (id - 4) * 2.67, 5);
+    return { s, traj };
+  }
+
+  it("la réexportation d'opposingAttacker est celle de touch.ts (Ruling 1)", () => {
+    expect(decisionsOpposingAttacker).toBe(opposingAttacker);
+  });
+
+  it('setting : un passeur (le plus près de la zone de passe), le receveur attaque, le troisième couvre', () => {
+    const s = afterOpponentReception();
+    expect(teamSituation(s, 1)).toBe('setting');
+    const roles = assignRoles(s);
+    expect([roles[3], roles[4], roles[5]]).toEqual(['attacker', 'setter', 'defender']);
+  });
+
+  it("attacking : l'attaquant est le premier toucheur, même plus loin du point de frappe", () => {
+    const { s } = afterOwnSet(0);
+    expect(teamSituation(s, 0)).toBe('attacking');
+    const hit = contactPoint(s, 0, 'attack')!;
+    expect(dist(s.players[2]!.pos, hit)).toBeLessThan(dist(s.players[0]!.pos, hit));
+    const roles = assignRoles(s);
+    expect([roles[0], roles[1], roles[2]]).toEqual(['attacker', 'defender', 'defender']);
+  });
+
+  it('attacking sans premier toucheur connu : règle actuelle, le plus proche du point de frappe', () => {
+    const { s } = afterOwnSet(null);
+    const roles = assignRoles(s);
+    expect([roles[0], roles[1], roles[2]]).toEqual(['defender', 'defender', 'attacker']);
+  });
+
+  it("point de vigilance 1 : l'humain receveur est désigné à chaque tick jusqu'à la frappe idéale", () => {
+    const { s, traj } = afterOwnSet(0);
+    const hitTick = idealPressTick(s, 0, 'attack')! + jumpApexTicks();
+    expect(hitTick).toBeGreaterThan(traj.startTick);
+    for (let tick = traj.startTick; tick <= hitTick; tick++) {
+      s.tick = tick;
+      s.ball = { ...s.ball, pos: positionAt(traj, secondsSince(traj, tick)) };
+      const hit = contactPoint(s, 0, 'attack');
+      if (hit) expect(dist(s.players[2]!.pos, hit)).toBeLessThan(dist(s.players[0]!.pos, hit));
+      expect(whoTakesBall(s, 0)).toBe(0);
+    }
+  });
+
+  describe('defenseSlots', () => {
+    function expectSlots(actual: Vec2[], expected: Vec2[]): void {
+      expect(actual).toHaveLength(expected.length);
+      actual.forEach((p, i) => {
+        expect(p.x).toBeCloseTo(expected[i]!.x, 9);
+        expect(p.z).toBeCloseTo(expected[i]!.z, 9);
+      });
+    }
+
+    it('attaquant en x = 2, équipe 0 : diagonale, ligne, couverture courte', () => {
+      expectSlots(defenseSlots(2, 0, 3), [{ x: -1, z: -6 }, { x: 1.6, z: -5 }, { x: 0, z: -3 }]);
+    });
+    it('attaquant au centre : le poste ligne est décalé vers +2', () => {
+      expectSlots(defenseSlots(0, 0, 2), [{ x: 0, z: -6 }, { x: 2, z: -5 }]);
+    });
+    it('équipe 1, attaquant en x = 0,5 : poste ligne décalé du côté opposé à la diagonale', () => {
+      expectSlots(defenseSlots(0.5, 1, 2), [{ x: -0.25, z: 6 }, { x: 2, z: 5 }]);
+    });
+    it('attaquant en x = −4 : poste ligne borné à −3,2', () => {
+      expect(defenseSlots(-4, 0, 2)[1]!.x).toBeCloseTo(-3.2, 9);
+    });
+    it('pour ax de −4 à 4, les trois postes sont deux à deux à au moins 1,5 m', () => {
+      for (let i = -40; i <= 40; i++) {
+        for (const team of [0, 1] as const) {
+          const slots = defenseSlots(i / 10, team, 3);
+          for (let a = 0; a < slots.length; a++) {
+            for (let b = a + 1; b < slots.length; b++) {
+              expect(dist(slots[a]!, slots[b]!)).toBeGreaterThanOrEqual(DS.minGap);
+            }
+          }
+        }
+      }
+    });
+  });
+
+  describe('assignSlots', () => {
+    it('deux joueurs croisés reçoivent chacun le poste le plus proche', () => {
+      const s = afterOpponentReception();
+      place(s, 0, 2, -5);
+      place(s, 1, -2, -5);
+      const got = assignSlots([s.players[0]!, s.players[1]!], [{ x: -2, z: -5 }, { x: 2, z: -5 }]);
+      expect(got.get(0)).toEqual({ x: 2, z: -5 });
+      expect(got.get(1)).toEqual({ x: -2, z: -5 });
+    });
+    it("égalité : le plus petit id prend le premier poste, quel que soit l'ordre reçu", () => {
+      const s = afterOpponentReception();
+      place(s, 0, 0, -5);
+      place(s, 2, 0, -5);
+      const slots = [{ x: -1, z: -5 }, { x: 1, z: -5 }];
+      const got = assignSlots([s.players[2]!, s.players[0]!], slots);
+      expect(got.get(0)).toEqual(slots[0]);
+      expect(got.get(2)).toEqual(slots[1]);
+    });
+  });
+
+  it('defending : les deux défenseurs visent deux postes distincts, à au moins 1,5 m', () => {
+    for (const ax of [-3, -0.4, 0, 0.6, 2.5]) {
+      const s = afterOpponentReception();
+      place(s, 4, ax, 1.5);
+      expect(teamSituation(s, 0)).toBe('defending');
+      expect(opposingAttacker(s, 0)?.id).toBe(4);
+      const roles = assignRoles(s);
+      const defenders = [0, 1, 2].filter((id) => roles[id] === 'defender');
+      expect(defenders).toHaveLength(2);
+      const [a, b] = defenders.map((id) => targetPosition(s, id));
+      expect(dist(a!, b!)).toBeGreaterThanOrEqual(DS.minGap);
+    }
+  });
+
+  it("2v2 covering : les deux joueurs gardent la même cible qu'aujourd'hui (diagonale à 6 m)", () => {
+    const traj = launchTo({ x: 0, y: 3, z: -1 }, { x: 1, y: R, z: 5 }, 0.8, 300);
+    const s = rallyState(
+      traj,
+      { playerId: 0, team: 0, gesture: 'attack', tick: 300 },
+      { touchingTeam: 0, touches: 3, lastToucherId: 0, firstToucherId: 1 },
+    );
+    s.players[2]!.pos = { x: 1, y: 0, z: 2 };
+    expect(teamSituation(s, 0)).toBe('covering');
+    for (const id of [0, 1]) {
+      const t = targetPosition(s, id);
+      expect(t.x).toBeCloseTo(-0.5, 9);
+      expect(t.z).toBe(-6);
+    }
   });
 });

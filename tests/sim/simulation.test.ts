@@ -85,9 +85,9 @@ function rallyState(
 /** Ballon adverse (attaque du joueur 3) qui descend dans le camp de l'équipe 0. */
 const INCOMING: Trajectory = launchTo({ x: 1, y: 3, z: 1 }, { x: -2, y: R, z: -5 }, 1.2, 0);
 const OPPONENT_ATTACK = { playerId: 3, team: 1 as const, gesture: 'attack' as const, tick: 0 };
-const OPPONENT_RALLY: RallyState = { touchingTeam: 1, touches: 3, lastToucherId: 3 };
+const OPPONENT_RALLY: RallyState = { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null };
 const OWN_ATTACK = { playerId: 1, team: 0 as const, gesture: 'attack' as const, tick: 0 };
-const OWN_RALLY: RallyState = { touchingTeam: 0, touches: 3, lastToucherId: 1 };
+const OWN_RALLY: RallyState = { touchingTeam: 0, touches: 3, lastToucherId: 1, firstToucherId: null };
 
 /** Joueur 0 placé sous le point de contact de la réception du ballon INCOMING. */
 function receptionState(): GameState {
@@ -250,7 +250,7 @@ describe('réception', () => {
     const land = landingPoint(s.ball.traj);
     expect(Math.abs(land.x - 0)).toBeLessThanOrEqual(0.5);
     expect(Math.abs(land.z - -1)).toBeLessThanOrEqual(0.5);
-    expect(s.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0 });
+    expect(s.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0, firstToucherId: 0 });
     expect(s.ball.lastTouch).toMatchObject({ playerId: 0, team: 0, gesture: 'reception', tick: ideal });
     expect(s.players[0]!.lockedUntilTick).toBe(ideal + TUNING.touch.lockTicks);
   });
@@ -315,7 +315,7 @@ function attackState(traj: Trajectory = HIGH_NEAR_NET): GameState {
   const s = rallyState(
     traj,
     { playerId: 1, team: 0, gesture: 'set', tick: 0 },
-    { touchingTeam: 0, touches: 2, lastToucherId: 1 },
+    { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null },
   );
   const c = contactPoint(s, 0, 'attack');
   if (c) s.players[0]!.pos = { x: c.x, y: 0, z: c.z };
@@ -335,7 +335,7 @@ describe('attaque', () => {
     expect(s.events).toHaveLength(1);
     expect(s.events[0]).toMatchObject({ type: 'touch', playerId: 0, gesture: 'attack', tier: 'perfect' });
     expect(s.players[0]!.pending).toBeNull();
-    expect(s.rally).toEqual({ touchingTeam: 0, touches: 3, lastToucherId: 0 });
+    expect(s.rally).toEqual({ touchingTeam: 0, touches: 3, lastToucherId: 0, firstToucherId: null });
     expect(landingPoint(s.ball.traj).z).toBeGreaterThan(0);
   });
 
@@ -509,7 +509,7 @@ describe('attaque v2 : frappe pieds au sol (§ 7)', () => {
     expect(p.jumpStartTick).toBeNull();
     expect(p.pending).toBeNull();
     expect(p.lockedUntilTick).toBe(ideal + 18);
-    expect(s.rally).toEqual({ touchingTeam: 0, touches: 3, lastToucherId: 0 });
+    expect(s.rally).toEqual({ touchingTeam: 0, touches: 3, lastToucherId: 0, firstToucherId: null });
     expect(s.ball.lastTouch).toMatchObject({ playerId: 0, gesture: 'groundHit' });
     const land = landingPoint(s.ball.traj);
     expect(Math.abs(land.x - aimPoint.x)).toBeLessThan(1e-3);
@@ -525,7 +525,7 @@ describe('attaque v2 : frappe pieds au sol (§ 7)', () => {
     expect(s.events).toEqual([{ type: 'whiff', playerId: 0, gesture: 'groundHit' }]);
     expect(s.players[0]!.jumpStartTick).toBeNull();
     expect(s.players[0]!.lockedUntilTick).toBe(ideal + 18);
-    expect(s.rally).toEqual({ touchingTeam: 0, touches: 2, lastToucherId: 1 });
+    expect(s.rally).toEqual({ touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null });
   });
 
   it('priorité : Action et frappe au sol dans le même tick donnent une attaque sautée, sans frappe au sol', () => {
@@ -535,7 +535,7 @@ describe('attaque v2 : frappe pieds au sol (§ 7)', () => {
     expect(s.players[0]!.pending).toMatchObject({ gesture: 'attack', tip: false });
     expect(s.players[0]!.jumpStartTick).toBe(ideal);
     expect(s.events).toEqual([]);
-    expect(s.rally).toEqual({ touchingTeam: 0, touches: 2, lastToucherId: 1 });
+    expect(s.rally).toEqual({ touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null });
   });
 
   it('priorité : frappe au sol et plongeon dans le même tick, la frappe au sol seule est jouée et la recharge reste prête', () => {
@@ -602,7 +602,7 @@ describe('contre', () => {
     const { state: s, events } = runUntil(blockState(1), (x) => x.events.length > 0, 120);
     expect(events[0]).toMatchObject({ type: 'touch', playerId: 0, gesture: 'block', quality: 1, tier: 'perfect' });
     expect(s.players[0]!.pending).toBeNull();
-    expect(s.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0 });
+    expect(s.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0, firstToucherId: 0 });
     expect(landingPoint(s.ball.traj).z).toBeGreaterThan(0);
   });
 
@@ -651,7 +651,7 @@ describe('fin d échange', () => {
   it('le réceptionneur rejoue le ballon : faute doubleTouch', () => {
     const s0 = receptionState();
     const received = step(runToTickBefore(s0, idealPressTick(s0, 0, 'reception')!), press(0));
-    expect(received.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0 });
+    expect(received.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0, firstToucherId: 0 });
     const setTick = idealPressTick(received, 0, 'set')!;
     const ready = runToTickBefore(received, setTick);
     const c = contactPoint(ready, 0, 'set')!;

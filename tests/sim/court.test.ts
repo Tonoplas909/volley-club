@@ -27,7 +27,7 @@ function makeState(): GameState {
       pos: { x: 0, y: 0, z: 0 },
       lastTouch: null,
     },
-    rally: { touchingTeam: null, touches: 0, lastToucherId: null },
+    rally: { touchingTeam: null, touches: 0, lastToucherId: null, firstToucherId: null },
     score: { points: [0, 0], sets: [0, 0], setIndex: 0, servingTeam: 0, serverIndex: [0, -1], firstServingTeam: 0 },
     rng: 1,
     lastPoint: null,

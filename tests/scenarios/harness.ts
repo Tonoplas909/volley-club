@@ -58,8 +58,13 @@ class RallyTracker {
   }
 }
 
-/** Joue le match jusqu'à `matchEnd` ou jusqu'à `maxTicks` ticks. */
-export function runMatch(config: MatchConfig, maxTicks: number): MatchRun {
+/**
+ * Joue le match jusqu'à `matchEnd` ou jusqu'à `maxTicks` ticks. `onTick`, facultatif, reçoit l'état
+ * après chaque `step` (sonde des scénarios ; il ne doit pas le modifier).
+ */
+export function runMatch(
+  config: MatchConfig, maxTicks: number, onTick?: (state: GameState) => void,
+): MatchRun {
   let state = createInitialState(config);
   const brains: Brain[] = state.players.map((p) => {
     const level = p.team === 0 ? config.difficulty.teammate : config.difficulty.opponents;
@@ -74,6 +79,7 @@ export function runMatch(config: MatchConfig, maxTicks: number): MatchRun {
   while (state.phase !== 'matchEnd' && state.tick < maxTicks) {
     for (let i = 0; i < brains.length; i++) commands[i] = brains[i]!.think(state);
     state = step(state, commands);
+    onTick?.(state);
     for (const ev of state.events) {
       if (ev.type === 'dive') dives += 1;
       const stats = tracker.onEvent(ev);

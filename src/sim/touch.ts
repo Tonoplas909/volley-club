@@ -87,13 +87,21 @@ export function aimForward(aim: Vec2, team: TeamId): number {
 }
 
 /**
- * Attaquant adverse face à `team` : celui qui a une attaque en attente, sinon l'adversaire
- * (autre que le dernier toucheur) le plus proche du filet, à moins de 4 m.
+ * Attaquant adverse face à `team` (contreur, instant du contre, défense) : celui qui a une attaque
+ * en attente ; sinon, à 3 joueurs et plus, quand l'adversaire a 2 touches, son premier toucheur
+ * (le receveur, qui attaque) s'il n'est pas le dernier toucheur et qu'il est à moins de 4 m du filet ;
+ * sinon l'adversaire (autre que le dernier toucheur) le plus proche du filet, à moins de 4 m.
+ * La règle du premier toucheur ne s'applique jamais en 2v2 (spec 3v3 § 3.3, Ruling 1).
  */
-function opposingAttacker(state: GameState, team: TeamId): PlayerState | null {
+export function opposingAttacker(state: GameState, team: TeamId): PlayerState | null {
   const opponents = teamPlayers(state.players, opponentOf(team));
   const pendingAttacker = opponents.find((p) => p.pending?.gesture === 'attack');
   if (pendingAttacker) return pendingAttacker;
+  const { rally } = state;
+  if (state.config.playersPerTeam >= 3 && rally.touchingTeam === opponentOf(team) && rally.touches === 2) {
+    const first = opponents.find((p) => p.id === rally.firstToucherId);
+    if (first && first.id !== rally.lastToucherId && Math.abs(first.pos.z) < ATTACKER_NEAR_NET_Z) return first;
+  }
   let best: PlayerState | null = null;
   for (const p of opponents) {
     if (p.id === state.rally.lastToucherId || Math.abs(p.pos.z) >= ATTACKER_NEAR_NET_Z) continue;
@@ -411,9 +419,15 @@ export function serveTarget(_serverPos: Vec3, team: TeamId, aim: Vec2): AimedTar
   };
 }
 
-/** Partenaire visé par la passe : le coéquipier le mieux placé dans son couloir (en 2v2, l'autre joueur). */
+/**
+ * Partenaire visé par la passe : le premier toucheur de la possession (le receveur, qui attaque) s'il
+ * s'agit d'un coéquipier autre que le passeur, sinon le coéquipier le mieux placé dans son couloir.
+ * En 2v2, c'est l'autre joueur dans les deux cas.
+ */
 function setTargetPlayer(state: GameState, setter: PlayerState): PlayerState {
   const n = state.config.playersPerTeam;
+  const first = state.players.find((p) => p.id === state.rally.firstToucherId);
+  if (first && first.team === setter.team && first.id !== setter.id) return first;
   let best: PlayerState | null = null;
   let bestGap = Infinity;
   for (const p of teamPlayers(state.players, setter.team)) {

@@ -2,15 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   apexTime, launchTo, maxHeight, netCrossingTime, positionAt, secondsSince, timeToHeightDescending,
 } from '../../src/sim/ball';
+import { laneCenterX } from '../../src/sim/court';
 import { jumpApexTicks } from '../../src/sim/player';
 import { initialScore, newRally } from '../../src/sim/rules';
 import {
   aimForward, attackFlightTime, attackTarget, blockSyncScore, contactPoint, deviate, evaluatePress, gestureFor,
-  groundHitTarget, idealPressTick, idealTarget, netClearingDepth, placementScore, pressDistance, pressPosition,
-  qualityTier, serveTarget, strikeTarget, timingScore,
+  groundHitTarget, idealPressTick, idealTarget, netClearingDepth, opposingAttacker, placementScore, pressDistance,
+  pressPosition, qualityTier, serveTarget, strikeTarget, timingScore,
 } from '../../src/sim/touch';
 import { TUNING } from '../../src/sim/tuning';
-import type { Command, GameState, PlayerState, TeamId, Trajectory, Vec2, Vec3 } from '../../src/sim/types';
+import type { Command, GameState, PlayerState, RallyState, TeamId, Trajectory, Vec2, Vec3 } from '../../src/sim/types';
 
 const R = TUNING.ball.radius;
 /** Contact quelconque, pour les cibles sans point visé (le contact n'y sert pas). */
@@ -58,7 +59,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
       pos: positionAt(traj, secondsSince(traj, tick)),
       lastTouch: { playerId: 3, team: 1, gesture: 'attack', tick: 0 },
     },
-    rally: { touchingTeam: 1, touches: 3, lastToucherId: 3 },
+    rally: { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null },
     score: initialScore(0),
     rng: 1,
     lastPoint: null,
@@ -75,7 +76,7 @@ function afterReception(traj: Trajectory, touches = 1): GameState {
       mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 10)),
       lastTouch: { playerId: 0, team: 0, gesture: 'reception', tick: 0 },
     },
-    rally: { touchingTeam: 0, touches, lastToucherId: 0 },
+    rally: { touchingTeam: 0, touches, lastToucherId: 0, firstToucherId: null },
   });
 }
 
@@ -183,7 +184,7 @@ describe('gestureFor', () => {
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 10)),
         lastTouch: { playerId: 2, team: 1, gesture: 'set', tick: 0 },
       },
-      rally: { touchingTeam: 1, touches: 2, lastToucherId: 2 },
+      rally: { touchingTeam: 1, touches: 2, lastToucherId: 2, firstToucherId: null },
     });
     s.players[3]!.pos = { x: 1.2, y: 0, z: 1.2 };
     s.players[3]!.pending = { gesture: 'attack', pressTick: 8, resolveTick: 32, quality: 1, aim: { x: 0, z: 0 }, tip: false, aimPoint: null };
@@ -209,7 +210,7 @@ describe('gestureFor', () => {
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 12)),
         lastTouch: { playerId: 3, team: 1, gesture: 'attack', tick: 0 },
       },
-      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3 },
+      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null },
     });
     expect(s.ball.pos.z).toBeLessThan(0);
     s.players[2]!.pos = { x: 0.5, y: 0, z: 1 };
@@ -727,3 +728,86 @@ describe('passage du filet de l attaque et de la frappe au sol visées (revue fi
 function OVER(team: TeamId): Vec3 {
   return { x: 0.5, y: 3, z: team === 0 ? -0.05 : 0.05 };
 }
+
+describe('3 contre 3 : passe et attaquant adverse (spec 3v3 § 3.3)', () => {
+  /** 3v3, ballon haut près du filet côté équipe 0. Les joueurs sont au centre de leur couloir, à 5 m. */
+  function makeState3(rally: RallyState, lastTouch: GameState['ball']['lastTouch']): GameState {
+    const pos = positionAt(HIGH_NEAR_NET, secondsSince(HIGH_NEAR_NET, 10));
+    const base = makeState({ rally, ball: { mode: 'flying', traj: HIGH_NEAR_NET, pos, lastTouch } });
+    const players = [0, 1, 2, 3, 4, 5].map((id) => {
+      const team: TeamId = id < 3 ? 0 : 1;
+      const lane = id % 3;
+      return makePlayer(id, team, lane, { x: laneCenterX(lane, 3), y: 0, z: team === 0 ? -5 : 5 });
+    });
+    return { ...base, config: { ...base.config, playersPerTeam: 3 }, players };
+  }
+
+  it('la passe vise le couloir du premier toucheur, même si un autre coéquipier est mieux placé', () => {
+    const s = makeState3(
+      { touchingTeam: 0, touches: 1, lastToucherId: 0, firstToucherId: 0 },
+      { playerId: 0, team: 0, gesture: 'reception', tick: 0 },
+    );
+    s.players[0]!.pos = { x: -1, y: 0, z: -4 }; // loin du centre de son couloir
+    s.players[1]!.pos = { x: 0, y: 0, z: -1 };  // le passeur
+    const t = idealTarget(s, 1, 'set', { x: 0, z: 0 });
+    expect(t.target.x).toBeCloseTo(laneCenterX(0, 3), 9);
+  });
+
+  it('passe en 3v3 sans premier toucheur coéquipier : règle actuelle (le mieux placé dans son couloir)', () => {
+    const s = makeState3(
+      { touchingTeam: 0, touches: 1, lastToucherId: 1, firstToucherId: 1 },
+      { playerId: 1, team: 0, gesture: 'reception', tick: 0 },
+    );
+    s.players[0]!.pos = { x: -1, y: 0, z: -4 };
+    expect(idealTarget(s, 1, 'set', { x: 0, z: 0 }).target.x).toBeCloseTo(laneCenterX(2, 3), 9);
+  });
+
+  it('en 2v2, la cible de la passe est inchangée, avec ou sans premier toucheur', () => {
+    for (const firstToucherId of [0, 1, null]) {
+      const s = afterReception(HIGH_NEAR_NET);
+      s.rally = { ...s.rally, firstToucherId };
+      expect(idealTarget(s, 0, 'set', { x: 0, z: 0 }).target).toEqual({ x: 2, y: R, z: -1 });
+      expect(idealTarget(s, 1, 'set', { x: 0, z: 0 }).target.x).toBeCloseTo(-2, 9);
+    }
+  });
+
+  describe('opposingAttacker', () => {
+    /** Équipe 1 à 2 touches : réception du joueur 3, passe du joueur 4 ; le joueur 5 est plus près du filet que 3. */
+    function twoOpposingTouches(receiverZ: number): GameState {
+      const s = makeState3(
+        { touchingTeam: 1, touches: 2, lastToucherId: 4, firstToucherId: 3 },
+        { playerId: 4, team: 1, gesture: 'set', tick: 0 },
+      );
+      s.players[3]!.pos = { x: -2.5, y: 0, z: receiverZ };
+      s.players[4]!.pos = { x: 0, y: 0, z: 0.8 };
+      s.players[5]!.pos = { x: 2.5, y: 0, z: 1.5 };
+      return s;
+    }
+
+    it('3v3, 2 touches adverses : le premier toucheur, même si un autre adversaire est plus près du filet', () => {
+      expect(opposingAttacker(twoOpposingTouches(3), 0)?.id).toBe(3);
+    });
+
+    it('3v3 : premier toucheur à 4 m ou plus du filet → règle actuelle', () => {
+      expect(opposingAttacker(twoOpposingTouches(4), 0)?.id).toBe(5);
+      expect(opposingAttacker(twoOpposingTouches(6), 0)?.id).toBe(5);
+    });
+
+    it("3v3 : une attaque en attente l'emporte sur le premier toucheur", () => {
+      const s = twoOpposingTouches(3);
+      s.players[5]!.pending = {
+        gesture: 'attack', pressTick: 5, resolveTick: 20, quality: 1, aim: { x: 0, z: 0 }, tip: false, aimPoint: null,
+      };
+      expect(opposingAttacker(s, 0)?.id).toBe(5);
+    });
+
+    it('2v2 : le premier toucheur est ignoré (règle actuelle, le plus près du filet)', () => {
+      const s = makeState({
+        rally: { touchingTeam: 1, touches: 2, lastToucherId: null, firstToucherId: 2 },
+      });
+      s.players[2]!.pos = { x: -2, y: 0, z: 3 };
+      s.players[3]!.pos = { x: 2, y: 0, z: 1 };
+      expect(opposingAttacker(s, 0)?.id).toBe(3);
+    });
+  });
+});

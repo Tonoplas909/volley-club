@@ -230,7 +230,7 @@ describe('advanceFrame : aimantation', () => {
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, tick)),
         lastTouch: { playerId: 3, team: 1, gesture: 'attack', tick: 0 },
       },
-      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3 },
+      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null },
       events: [],
     };
     const contact = contactPoint(base, HUMAN, 'reception')!;
@@ -313,7 +313,7 @@ describe('advanceFrame : plongeon (carte du geste, jauge, invitation)', () => {
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 10)),
         lastTouch: { playerId: 3, team: 1, gesture: 'attack', tick: 0 },
       },
-      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3 },
+      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null },
       events: [],
     };
     const contact = contactPoint(base, HUMAN, 'reception')!;
@@ -396,7 +396,7 @@ describe('advanceFrame : commandes relatives à la caméra', () => {
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 10)),
         lastTouch: { playerId: 3, team: 1, gesture: 'attack', tick: 0 },
       },
-      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3 },
+      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null },
       events: [],
     };
     const contact = contactPoint(base, HUMAN, 'reception')!;
@@ -516,7 +516,7 @@ describe('advanceFrame : commandes relatives à la caméra', () => {
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, tick)),
         lastTouch: { playerId: 1, team: 0, gesture: 'reception', tick: 5 },
       },
-      rally: { touchingTeam: 0, touches: 1, lastToucherId: 1 },
+      rally: { touchingTeam: 0, touches: 1, lastToucherId: 1, firstToucherId: null },
       events: [],
     };
     const hit = contactPoint(base, HUMAN, 'attack');
@@ -614,7 +614,7 @@ describe('advanceFrame : charge du saut d’attaque (spec Attaque v2 § 5.1)', (
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, tick)),
         lastTouch: { playerId: 1, team: 0, gesture: 'set', tick: 0 },
       },
-      rally: { touchingTeam: 0, touches: 2, lastToucherId: 1 },
+      rally: { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null },
       events: [],
     };
     const hit = contactPoint(base, HUMAN, 'attack')!;
@@ -640,7 +640,7 @@ describe('advanceFrame : charge du saut d’attaque (spec Attaque v2 § 5.1)', (
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, 10)),
         lastTouch: { playerId: 3, team: 1, gesture: 'attack', tick: 0 },
       },
-      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3 },
+      rally: { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null },
       events: [],
     };
     const contact = contactPoint(base, HUMAN, 'reception')!;
@@ -882,7 +882,7 @@ describe('advanceFrame : charge du saut d’attaque (spec Attaque v2 § 5.1)', (
         mode: 'flying', traj, pos: positionAt(traj, secondsSince(traj, tick)),
         lastTouch: { playerId: 1, team: 0, gesture: 'reception', tick: 5 },
       },
-      rally: { touchingTeam: 0, touches: 1, lastToucherId: 1 },
+      rally: { touchingTeam: 0, touches: 1, lastToucherId: 1, firstToucherId: null },
       events: [],
     };
     const hit = contactPoint(base, HUMAN, 'attack')!;

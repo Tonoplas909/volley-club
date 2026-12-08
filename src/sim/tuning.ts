@@ -42,6 +42,12 @@ export const TUNING = {
     hard:   { reactionTicks: 9,  positionError: 0.15, timingNoiseTicks: 3.2, blockLateralError: 0.4 },
     /** Le serveur IA lance le ballon ce nombre de ticks après le début de la phase serve. */
     serveDelayTicks: 30,
+    /**
+     * Postes de défense à 3 joueurs et plus (spec 3v3 § 3.4), face à un attaquant adverse en x = ax :
+     * poste « ligne » en (clamp(lineFactor · ax, ±lineMaxX), lineDepth), couverture courte en (0, shortDepth),
+     * profondeurs en mètres du filet. Si la ligne est à moins de minGap de la diagonale, elle passe en x = ±shiftX.
+     */
+    defenseSlots: { lineFactor: 0.8, lineDepth: 5, lineMaxX: 3.2, shortDepth: 3, shiftX: 2, minGap: 1.5 },
   },
   /**
    * V1.1, impact (hors simulation) : arrêts sur image (ms de temps réel), ralenti, vibrations de caméra

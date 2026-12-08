@@ -71,6 +71,8 @@ export type RallyState = {
   touchingTeam: TeamId | null;
   touches: number;          // touches consécutives de touchingTeam
   lastToucherId: number | null;
+  /** Auteur de la 1re touche de la possession en cours (touchingTeam), null avant toute touche. */
+  firstToucherId: number | null;
 };
 
 export type Score = {

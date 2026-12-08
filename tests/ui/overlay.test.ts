@@ -57,7 +57,7 @@ function rallyState(traj: Trajectory, tick: number, touch: Touch = OPPONENT_ATTA
       pos: positionAt(traj, secondsSince(traj, tick)),
       lastTouch: { playerId: touch.toucher, team: touch.team, gesture: touch.gesture, tick: 0 },
     },
-    rally: { touchingTeam: touch.team, touches: touch.touches, lastToucherId: touch.toucher },
+    rally: { touchingTeam: touch.team, touches: touch.touches, lastToucherId: touch.toucher, firstToucherId: null },
     score: initialScore(0),
     rng: 1,
     lastPoint: null,

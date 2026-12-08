@@ -70,17 +70,17 @@ function rallyState(traj: Trajectory, lastTouch: BallState['lastTouch'], rally: 
 /** Ballon adverse (attaque du joueur 3) qui descend dans le camp de l'équipe 0. */
 const INCOMING: Trajectory = launchTo({ x: 1, y: 3, z: 1 }, { x: -2, y: R, z: -5 }, 1.2, 0);
 const OPPONENT_ATTACK = { playerId: 3, team: 1 as const, gesture: 'attack' as const, tick: 0 };
-const OPPONENT_RALLY: RallyState = { touchingTeam: 1, touches: 3, lastToucherId: 3 };
+const OPPONENT_RALLY: RallyState = { touchingTeam: 1, touches: 3, lastToucherId: 3, firstToucherId: null };
 
 /** Attaque de l'équipe 0, très haute (7 s de vol) : aucun geste possible pour l'équipe 0, échange long. */
 const LONG: Trajectory = launchTo({ x: 0, y: 2, z: -2 }, { x: 0, y: R, z: 6 }, 7, 0);
 const OWN_ATTACK = { playerId: 1, team: 0 as const, gesture: 'attack' as const, tick: 0 };
-const OWN_RALLY: RallyState = { touchingTeam: 0, touches: 3, lastToucherId: 1 };
+const OWN_RALLY: RallyState = { touchingTeam: 0, touches: 3, lastToucherId: 1, firstToucherId: null };
 
 /** Passe du coéquipier (2e touche) qui retombe dans le camp de l'équipe 0 : la 3e touche est pour le joueur 0. */
 const OWN_SET_BALL: Trajectory = launchTo({ x: -2, y: 0.8, z: -5 }, { x: 0.5, y: R, z: -1 }, 2.0, 0);
 const OWN_SET = { playerId: 1, team: 0 as const, gesture: 'set' as const, tick: 0 };
-const TWO_TOUCHES: RallyState = { touchingTeam: 0, touches: 2, lastToucherId: 1 };
+const TWO_TOUCHES: RallyState = { touchingTeam: 0, touches: 2, lastToucherId: 1, firstToucherId: null };
 
 function freeState(): GameState {
   return rallyState(LONG, OWN_ATTACK, OWN_RALLY);
@@ -316,7 +316,7 @@ describe('réception d urgence', () => {
     expect(touch.type === 'touch' && touch.quality).toBeGreaterThan(0);
     expect(state.ball.traj.startTick).toBe(ideal);
     expect(state.ball.lastTouch).toMatchObject({ playerId: 0, gesture: 'reception' });
-    expect(state.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0 });
+    expect(state.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 0, firstToucherId: 0 });
     expect(state.players[0]!.pending).toBeNull();
   });
 
@@ -364,7 +364,7 @@ describe('réception d urgence', () => {
     expect(state.tick).toBe(ideal);
     expect(touchesAndWhiffs(events)).toEqual([{ type: 'whiff', playerId: 0, gesture: 'reception' }]);
     expect(state.phase).toBe('rally');
-    expect(state.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 1 });
+    expect(state.rally).toEqual({ touchingTeam: 0, touches: 1, lastToucherId: 1, firstToucherId: 1 });
     expect(state.players[0]!.pending).toBeNull();
   });
 });
