@@ -4,7 +4,7 @@
 
 ### Prérequis
 
-- **Node.js** en version `^20.19` ou `≥ 22.12` (c'est ce que demande Vite 8). La version LTS 22 convient.
+- **Node.js** en version `≥ 22.12` (c'est la contrainte de `package.json`, plus stricte que celle de Vite 8 à cause de Vitest 5). La version LTS 22 convient, et `.nvmrc` la donne à `nvm`.
 - **git**.
 - Un navigateur récent avec **WebGL** (Chrome, Firefox, Edge, Safari). Sans WebGL, le jeu affiche « Ton navigateur ne supporte pas WebGL ».
 - Un **clavier** ou une **manette**. Le jeu ne se joue pas au tactile.
@@ -22,7 +22,7 @@ Les commandes sont les mêmes sous Windows (PowerShell), macOS et Linux.
 ### Vérifier le code (facultatif)
 
 ```bash
-npm test            # 206 tests, dont les matchs IA contre IA (environ 15 s)
+npm test            # 770 tests, dont les matchs IA contre IA (environ 25 s)
 npm run typecheck
 ```
 
@@ -43,7 +43,7 @@ npm run build       # produit le dossier dist/
 npx vite preview    # sert dist/ sur http://localhost:4173
 ```
 
-L'avertissement de build sur la taille du fichier JavaScript (plus de 500 kB, à cause de Three.js) est normal et sans gravité.
+Le build n'affiche aucun avertissement : Three.js est dans son propre fichier (`dist/assets/three-*.js`, environ 545 ko minifiés), et le reste du jeu fait environ 93 ko.
 
 ### Contrôles
 
@@ -52,6 +52,7 @@ L'avertissement de build sur la taille du fichier JavaScript (plus de 500 kB, à
 | Se déplacer | ZQSD ou flèches | stick gauche |
 | Servir, réceptionner, passer, attaquer, contrer | Espace | bouton A |
 | Viser | direction tenue au moment de l'appui | stick gauche |
+| Son (couper / rétablir) | M | — |
 | Pause | Échap | Start |
 | Debug et ralenti ×0,25 | F1 | — |
 
@@ -76,7 +77,7 @@ Le jeu est un **site statique** : après `npm run build`, tout tient dans le dos
 
 Par défaut, Vite écrit des chemins absolus (`/assets/…`) dans `dist/index.html`. Cela marche quand le jeu est à la racine d'un domaine, c'est-à-dire sur Cloudflare Pages, Netlify ou Vercel. Cela **casse** quand le jeu est servi dans un sous-dossier, comme sur **GitHub Pages** (`…/volley-club/`) ou **itch.io**.
 
-La correction tient en une ligne dans `vite.config.ts` : `base: './'`. J'ai vérifié qu'un build fait avec cette option se charge sans erreur sous `/volley-club/`. Elle ne change rien pour les autres hébergeurs.
+La correction est **déjà en place** dans `vite.config.ts` : `base: './'`. Elle ne change rien pour les autres hébergeurs.
 
 ### Les options
 
@@ -96,11 +97,7 @@ La correction tient en une ligne dans `vite.config.ts` : `base: './'`. J'ai vér
 
 ### Exemple : GitHub Pages avec GitHub Actions
 
-1. Dans `vite.config.ts`, ajouter `base: './'` :
-
-   ```ts
-   export default defineConfig({ base: './' });
-   ```
+1. Vérifier que `vite.config.ts` contient `base: './'` (c'est déjà le cas dans ce dépôt).
 
 2. Créer `.github/workflows/pages.yml` :
 
@@ -138,11 +135,11 @@ La correction tient en une ligne dans `vite.config.ts` : `base: './'`. J'ai vér
 3. Sur GitHub, ouvrir **Settings → Pages → Build and deployment → Source** et choisir **GitHub Actions**.
 4. Pousser sur `main`. Le jeu est en ligne quelques minutes plus tard à `https://tonoplas909.github.io/volley-club/`.
 
-Le workflow lance aussi les tests : un push qui casse le jeu n'est pas déployé.
+Le workflow lance aussi les tests : un push qui casse le jeu n'est pas déployé. La CI du dépôt (`.github/workflows/ci.yml`) fait la même chose à chaque push et pull request, avec le typecheck en plus.
 
 ### Exemple : itch.io
 
-1. Ajouter `base: './'` comme ci-dessus, puis lancer `npm run build`.
+1. Lancer `npm run build` (`base: './'` est déjà en place).
 2. Zipper le **contenu** de `dist/`, pas le dossier lui-même :
 
    ```bash
